@@ -35,8 +35,8 @@ type Engine struct {
 	pool     *pgxpool.Pool
 	repo     *repository.PostgresRepository
 	registry *registry.Registry
-	events   *eventservice.Service // optional; nil disables transition.EmitEventType handling
-	scripts  ScriptEvaluator       // optional; nil disables SCRIPT-kind guards/actions
+	events   *eventservice.Service
+	scripts  ScriptEvaluator // optional; nil disables SCRIPT-kind guards/actions
 
 	cacheMu sync.RWMutex
 	cache   map[uuid.UUID]*model.Definition
@@ -89,6 +89,9 @@ func (e *Engine) loadDefinition(ctx context.Context, db sqlcgen.DBTX, definition
 	if err := e.validateBundleAgainstRegistry(bundle); err != nil {
 		return nil, err
 	}
+	if err := e.validateEventStore(bundle); err != nil {
+		return nil, err
+	}
 
 	compiled := model.Compile(bundle)
 
@@ -97,6 +100,32 @@ func (e *Engine) loadDefinition(ctx context.Context, db sqlcgen.DBTX, definition
 	e.cacheMu.Unlock()
 
 	return compiled, nil
+}
+
+// ValidateDefinition loads and validates a published definition without
+// creating an instance. Callers can use it during startup to catch missing
+// engine dependencies before serving requests.
+func (e *Engine) ValidateDefinition(ctx context.Context, definitionID uuid.UUID) error {
+	_, err := e.loadDefinition(ctx, nil, definitionID)
+	return err
+}
+
+func (e *Engine) validateEventStore(bundle model.DefinitionBundle) error {
+	if e.events != nil {
+		return nil
+	}
+	for _, transition := range bundle.Transitions {
+		if transition.EmitEventType != "" {
+			return fmt.Errorf(
+				"definition %s: transition %s/%s emits event %q but no event store is configured",
+				bundle.Meta.DefinitionID,
+				transition.FromState,
+				transition.EventName,
+				transition.EmitEventType,
+			)
+		}
+	}
+	return nil
 }
 
 func (e *Engine) validateBundleAgainstRegistry(bundle model.DefinitionBundle) error {

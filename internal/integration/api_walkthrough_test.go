@@ -80,10 +80,15 @@ func TestAPI_E2E_Walkthrough(t *testing.T) {
 
 	smRegistry := sm_registry.New()
 	smRepository := sm_repo.NewPostgresRepository(cluster.DBPool)
-	smEngine := sm_engine.NewEngine(cluster.DBPool, smRepository, smRegistry, sm_engine.WithScripting(scripting.NewPool(0, 0)))
-
 	eventRepo := eventrepo.NewPostgresEventStore(cluster.DBPool)
 	eventSvc := eventsvc.NewService(eventRepo)
+	smEngine := sm_engine.NewEngine(
+		cluster.DBPool,
+		smRepository,
+		smRegistry,
+		sm_engine.WithEventStore(eventSvc),
+		sm_engine.WithScripting(scripting.NewPool(0, 0)),
+	)
 
 	accountRepo := accountrepo.New(cluster.DBPool)
 
