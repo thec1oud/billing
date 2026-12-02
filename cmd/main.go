@@ -111,7 +111,15 @@ func run() error {
 	//  Wire the state machine engine's background workers.
 	smRegistry := registry.New()
 	smRepository := smRepo.NewPostgresRepository(deps.Pool)
-	smEngine := engine.NewEngine(deps.Pool, smRepository, smRegistry, engine.WithScripting(scripting.NewPool(0, 0)))
+	eventRepo := eventrepo.NewPostgresEventStore(deps.Pool)
+	eventSvc := eventsvc.NewService(eventRepo)
+	smEngine := engine.NewEngine(
+		deps.Pool,
+		smRepository,
+		smRegistry,
+		engine.WithEventStore(eventSvc),
+		engine.WithScripting(scripting.NewPool(0, 0)),
+	)
 
 	// Register invoice state machine actions & publish definition spec
 	invoiceRepository := invoiceRepo.NewPostgresRepository(deps.Pool)
@@ -128,8 +136,12 @@ func run() error {
 		{name: "account", spec: accountstatemachine.BuildAccountDefinitionSpec()},
 		{name: "subscription", spec: subscriptionstatemachine.BuildSubscriptionDefinitionSpec()},
 	} {
-		if _, err := loader.Publish(ctx, deps.Pool, smRepository, smRegistry, definition.spec); err != nil {
+		definitionID, err := loader.Publish(ctx, deps.Pool, smRepository, smRegistry, definition.spec)
+		if err != nil {
 			return fmt.Errorf("failed to bootstrap %s state machine: %w", definition.name, err)
+		}
+		if err := smEngine.ValidateDefinition(ctx, definitionID); err != nil {
+			return fmt.Errorf("failed to validate %s state machine for engine: %w", definition.name, err)
 		}
 	}
 
@@ -167,7 +179,9 @@ func run() error {
 			return smRepository.InsertOutboxRow(ctx, tx, uuid.New(), nil, nil, actionName, params)
 		},
 	)
-	ppiService.RegisterAdapter(fake.NewFakeAdapter())
+	if cfg.EnableDevEndpoints {
+		ppiService.RegisterAdapter(fake.NewFakeAdapter())
+	}
 
 	publishWebhookAction := worker.NewPublishWebhookAction(rabbitBroker)
 	if err := smRegistry.RegisterAction(publishWebhookAction); err != nil {
@@ -175,9 +189,6 @@ func run() error {
 	}
 
 	// Initialize other domain services
-	eventRepo := eventrepo.NewPostgresEventStore(deps.Pool)
-	eventSvc := eventsvc.NewService(eventRepo)
-
 	accountSvc := accountsvc.NewWithEvents(accountRepo, eventSvc, smEngine)
 
 	itemRepo := itemrepo.NewPostgresRepository(deps.Pool)
