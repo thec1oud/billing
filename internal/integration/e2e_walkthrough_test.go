@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 	ppirepo "github.com/thec1oud/billing/internal/ppi/repository"
 	ppisvc "github.com/thec1oud/billing/internal/ppi/service"
 	ppisub "github.com/thec1oud/billing/internal/ppi/subscriber"
+	ppiworker "github.com/thec1oud/billing/internal/ppi/worker"
 	purchasableitem "github.com/thec1oud/billing/internal/purchasable_item/model"
 	itemrepo "github.com/thec1oud/billing/internal/purchasable_item/repository"
 	itemservice "github.com/thec1oud/billing/internal/purchasable_item/service"
@@ -93,7 +95,18 @@ func TestE2E_BillingWalkthrough(t *testing.T) {
 	// 2. Wire State Machine Engine
 	smRegistry := sm_registry.New()
 	smRepository := sm_repo.NewPostgresRepository(cluster.DBPool)
-	smEngine := sm_engine.NewEngine(cluster.DBPool, smRepository, smRegistry, sm_engine.WithScripting(scripting.NewPool(0, 0)))
+	if err := smRegistry.RegisterAction(ppiworker.NewPublishWebhookAction(broker)); err != nil {
+		t.Fatalf("failed to register publish webhook action: %v", err)
+	}
+	eventRepo := eventrepo.NewPostgresEventStore(cluster.DBPool)
+	eventSvc := eventsvc.NewService(eventRepo)
+	smEngine := sm_engine.NewEngine(
+		cluster.DBPool,
+		smRepository,
+		smRegistry,
+		sm_engine.WithEventStore(eventSvc),
+		sm_engine.WithScripting(scripting.NewPool(0, 0)),
+	)
 
 	invoiceRepository := invoicerepo.NewPostgresRepository(cluster.DBPool)
 	statemachine.RegisterStateMachineActions(smRegistry, invoiceRepository)
@@ -103,7 +116,9 @@ func TestE2E_BillingWalkthrough(t *testing.T) {
 		t.Fatalf("failed to bootstrap invoice state machine: %v", err)
 	}
 
-	smPublisher := sm_outbox.NewPublisher(cluster.DBPool, smRepository, smRegistry, sm_outbox.Config{})
+	smPublisher := sm_outbox.NewPublisher(cluster.DBPool, smRepository, smRegistry, sm_outbox.Config{
+		Interval: 25 * time.Millisecond,
+	})
 	smPublisher.Start(ctx)
 	defer smPublisher.Stop()
 
@@ -112,9 +127,6 @@ func TestE2E_BillingWalkthrough(t *testing.T) {
 	defer smScheduler.Stop()
 
 	// 3. Wire Domain Services
-
-	eventRepo := eventrepo.NewPostgresEventStore(cluster.DBPool)
-	eventSvc := eventsvc.NewService(eventRepo)
 
 	accountRepo := accountrepo.New(cluster.DBPool)
 
@@ -148,7 +160,12 @@ func TestE2E_BillingWalkthrough(t *testing.T) {
 	paymentAttemptSvc := attemptsvc.NewService(paymentAttemptRepo)
 
 	ppiRepo := ppirepo.NewPostgresRepository()
-	ppiService := ppisvc.NewService(cluster.DBPool, ppiRepo, paymentAttemptSvc, nil)
+	ppiService := ppisvc.NewService(
+		cluster.DBPool,
+		ppiRepo,
+		paymentAttemptSvc,
+		ppiworker.NewWebhookOutboxEnqueuer(paymentAttemptSvc, smRepository),
+	)
 	ppiService.RegisterAdapter(fake.NewFakeAdapter())
 
 	invoiceSvc := invoicesvc.NewService(cluster.DBPool, eventSvc, ppiService, invoiceRepository, smEngine)
@@ -160,7 +177,7 @@ func TestE2E_BillingWalkthrough(t *testing.T) {
 		ctx,
 		broker,
 		"e2e_test_webhook_queue",
-		[]string{"ppi.webhook.payment.*"},
+		[]string{"ppi.webhook.payment.succeeded"},
 		invoiceSubscriber.HandlePaymentWebhook,
 	)
 	if err != nil {
@@ -192,6 +209,19 @@ func TestE2E_BillingWalkthrough(t *testing.T) {
 	account, err = accountSvc.Activate(ctx, actor, account.AccountID)
 	if err != nil {
 		t.Fatalf("failed to activate account: %v", err)
+	}
+	var activatedEvents int
+	if err := cluster.DBPool.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM event_log
+		WHERE aggregate_type = 'account'
+		  AND aggregate_id = $1
+		  AND event_type = $2
+	`, strconv.FormatInt(account.AccountID, 10), string(eventmodel.AccountActivated)).Scan(&activatedEvents); err != nil {
+		t.Fatalf("query account activation event: %v", err)
+	}
+	if activatedEvents != 1 {
+		t.Fatalf("expected one account activation event in event_log, got %d", activatedEvents)
 	}
 
 	e2eLog.Info("Account ready\n" + toJSON(account))

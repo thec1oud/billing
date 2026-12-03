@@ -10,6 +10,7 @@ services:
       - SEED_DB=${SEED_DB}
       - APP_ENV=${APP_ENV}
       - APP_PORT=${APP_PORT}
+      - ENABLE_DEV_ENDPOINTS=${ENABLE_DEV_ENDPOINTS:-false}
       - DB_HOST=${DB_HOST}
       - DB_PORT=${DB_PORT}
       - DB_USER=${DB_USER}
@@ -27,6 +28,7 @@ services:
       - S3_BUCKET=local-receipts
       - S3_ACCESS_KEY=minioadmin
       - S3_SECRET_KEY=minioadmin
+      - RECEIPT_WEBHOOK_URL=${RECEIPT_WEBHOOK_URL}
     depends_on:
       app-db:
         condition: service_healthy
@@ -50,6 +52,7 @@ services:
       - "3000:3000"
     environment:
       - NODE_ENV=development
+      - ENABLE_DEV_ENDPOINTS=${ENABLE_DEV_ENDPOINTS:-false}
       - PORT=3000
       - BILLING_SERVICE_URL=http://billing-service:8080
       - TRUST_PROXY=true
