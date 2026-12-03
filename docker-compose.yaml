@@ -28,6 +28,7 @@ services:
       - S3_BUCKET=local-receipts
       - S3_ACCESS_KEY=minioadmin
       - S3_SECRET_KEY=minioadmin
+      - RECEIPT_WEBHOOK_URL=${RECEIPT_WEBHOOK_URL}
     depends_on:
       app-db:
         condition: service_healthy
