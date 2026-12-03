@@ -1,10 +1,13 @@
 package model
 
 import (
+	"errors"
 	"time"
 
 	"github.com/thec1oud/billing/internal/shared/money"
 )
+
+var ErrInvoiceNotFound = errors.New("invoice not found")
 
 type Status string
 
