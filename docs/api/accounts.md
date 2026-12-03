@@ -205,17 +205,18 @@ Permanently closes an account. An account can only be closed from `ACTIVE` or `S
 
 `POST /api/v1/accounts/{accountID}/payment-methods`
 
-Attaches a tokenized payment method to an account.
+Attaches a tokenized payment method to an `ACTIVE` account.
 
-> [!NOTE]
-> Currently, `payment_method_id` must match a recognized identifier in `adapters.MockPaymentMethods`:
-> - `"pm_chapa_active"` (Telebirr / Mobile Money)
-> - `"pm_stripe_card_fail"` (Card)
+* `payment_method_id` — gateway token / provider reference
+* `provider_code` — payment provider code (`"stripe"`, `"chapa"`, `"telebirr"`, `"paypal"`, `"fake"`)
+* `payment_type_code` — payment instrument type (`"card"`, `"bank"`, `"mobile_money"`)
 
 ### Request Body
 ```json
 {
-  "payment_method_id": "pm_chapa_active"
+  "payment_method_id": "pm_chapa_active",
+  "provider_code": "chapa",
+  "payment_type_code": "mobile_money"
 }
 ```
 

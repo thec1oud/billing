@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -20,7 +21,7 @@ type AccountService interface {
 	Reactivate(ctx context.Context, actor eventmodel.Actor, id int64) (model.Account, error)
 	Suspend(ctx context.Context, actor eventmodel.Actor, id int64, reason string) (model.Account, error)
 	Close(ctx context.Context, actor eventmodel.Actor, id int64, reason string) (model.Account, error)
-	AddPaymentMethod(ctx context.Context, actor eventmodel.Actor, id int64, paymentMethodID string) (model.Account, error)
+	AddPaymentMethod(ctx context.Context, actor eventmodel.Actor, id int64, in model.AddPaymentMethodInput) (model.Account, error)
 }
 
 // Service is an alias for AccountService for backward compatibility with earlier drafts.
@@ -47,10 +48,6 @@ func New(svc AccountService) *AccountHandler {
 
 type reasonRequest struct {
 	Reason string `json:"reason"`
-}
-
-type paymentMethodRequest struct {
-	PaymentMethodID string `json:"payment_method_id"`
 }
 
 func (h *AccountHandler) HandleCreate(w http.ResponseWriter, r *http.Request) {
@@ -175,20 +172,27 @@ func (h *AccountHandler) HandleAddPaymentMethod(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	var body paymentMethodRequest
+	var body model.AddPaymentMethodInput
 	if !decode(w, r, &body) {
 		return
 	}
-	if body.PaymentMethodID == "" {
+	if err := body.Validate(); err != nil {
 		response.Write(w, http.StatusBadRequest, &response.ErrorResponse{
 			Code:    "INVALID_REQUEST",
-			Message: "payment_method_id is required",
+			Message: err.Error(),
 		})
 		return
 	}
 	actor := eventmodel.Actor{Type: eventmodel.ActorTypeSystem, ID: "account-handler"}
-	account, err := h.svc.AddPaymentMethod(r.Context(), actor, id, body.PaymentMethodID)
+	account, err := h.svc.AddPaymentMethod(r.Context(), actor, id, body)
 	if err != nil {
+		if errors.Is(err, model.ErrDuplicatePaymentMethod) {
+			response.Write(w, http.StatusConflict, &response.ErrorResponse{
+				Code:    "CONFLICT",
+				Message: err.Error(),
+			})
+			return
+		}
 		response.WriteError(w, h.log, "add payment method failed", err)
 		return
 	}

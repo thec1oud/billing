@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/thec1oud/billing/internal/invoice/model"
-	"github.com/thec1oud/billing/internal/invoice/repository"
 	"github.com/thec1oud/billing/internal/ppi"
 	itemmodel "github.com/thec1oud/billing/internal/purchasable_item/model"
 	eventmodel "github.com/thec1oud/billing/internal/shared/eventstore/model"
@@ -85,7 +84,7 @@ func TestHandleGetInvoice(t *testing.T) {
 	svc := &mockInvoiceService{
 		getFn: func(ctx context.Context, invoiceID int64) (model.Invoice, error) {
 			if invoiceID == 999 {
-				return model.Invoice{}, repository.ErrInvoiceNotFound
+				return model.Invoice{}, model.ErrInvoiceNotFound
 			}
 			return model.Invoice{InvoiceID: invoiceID, Status: model.StatusOpen}, nil
 		},

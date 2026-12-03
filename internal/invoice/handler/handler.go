@@ -12,7 +12,6 @@ import (
 	"github.com/thec1oud/billing/internal/infra/api/response"
 	"github.com/thec1oud/billing/internal/infra/logger"
 	"github.com/thec1oud/billing/internal/invoice/model"
-	"github.com/thec1oud/billing/internal/invoice/repository"
 	"github.com/thec1oud/billing/internal/ppi"
 	itemmodel "github.com/thec1oud/billing/internal/purchasable_item/model"
 	eventmodel "github.com/thec1oud/billing/internal/shared/eventstore/model"
@@ -82,7 +81,7 @@ func (h *InvoiceHandler) HandleGetInvoice(w http.ResponseWriter, r *http.Request
 
 	inv, err := h.svc.Get(r.Context(), id)
 	if err != nil {
-		if errors.Is(err, repository.ErrInvoiceNotFound) {
+		if errors.Is(err, model.ErrInvoiceNotFound) {
 			response.Write(w, http.StatusNotFound, &response.ErrorResponse{
 				Code:    "NOT_FOUND",
 				Message: err.Error(),
@@ -180,7 +179,7 @@ func (h *InvoiceHandler) HandlePayInvoice(w http.ResponseWriter, r *http.Request
 
 	inv, err := h.svc.Get(r.Context(), invoiceID)
 	if err != nil {
-		if errors.Is(err, repository.ErrInvoiceNotFound) {
+		if errors.Is(err, model.ErrInvoiceNotFound) {
 			response.Write(w, http.StatusNotFound, &response.ErrorResponse{
 				Code:    "NOT_FOUND",
 				Message: err.Error(),
