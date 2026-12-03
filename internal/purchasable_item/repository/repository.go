@@ -16,7 +16,7 @@ import (
 
 type PurchasableItem = itemmodel.PurchasableItem
 
-var ErrPurchasableItemNotFound = errors.New("purchasable item not found")
+var ErrPurchasableItemNotFound = itemmodel.ErrPurchasableItemNotFound
 
 type DBTX interface {
 	sqlcgen.DBTX
