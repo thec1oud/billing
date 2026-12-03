@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/thec1oud/billing/internal/invoice/model"
-	"github.com/thec1oud/billing/internal/invoice/repository"
 	"github.com/thec1oud/billing/internal/ppi"
 	itemmodel "github.com/thec1oud/billing/internal/purchasable_item/model"
 	eventmodel "github.com/thec1oud/billing/internal/shared/eventstore/model"
@@ -71,9 +70,13 @@ func (m *mockPPIService) ChargePaymentMethod(
 
 type mockItemService struct {
 	item itemmodel.PurchasableItem
+	err  error
 }
 
 func (m *mockItemService) GetByPlanID(ctx context.Context, planID int64) (itemmodel.PurchasableItem, error) {
+	if m.err != nil {
+		return itemmodel.PurchasableItem{}, m.err
+	}
 	return m.item, nil
 }
 
@@ -81,12 +84,12 @@ func TestHandleGetInvoice(t *testing.T) {
 	svc := &mockInvoiceService{
 		getFn: func(ctx context.Context, invoiceID int64) (model.Invoice, error) {
 			if invoiceID == 999 {
-				return model.Invoice{}, repository.ErrInvoiceNotFound
+				return model.Invoice{}, model.ErrInvoiceNotFound
 			}
 			return model.Invoice{InvoiceID: invoiceID, Status: model.StatusOpen}, nil
 		},
 	}
-	h := NewInvoiceHandler(svc, nil)
+	h := NewInvoiceHandler(svc, nil, nil)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/invoices/{id}", h.HandleGetInvoice)
@@ -110,7 +113,7 @@ func TestHandleListInvoices(t *testing.T) {
 			return []model.Invoice{{AccountID: accountID}}, nil
 		},
 	}
-	h := NewInvoiceHandler(svc, nil)
+	h := NewInvoiceHandler(svc, nil, nil)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/accounts/{id}/invoices", h.HandleListInvoices)
@@ -138,7 +141,7 @@ func TestHandlePayInvoice(t *testing.T) {
 			return ppi.ChargeResult{Status: ppi.ChargeStatusPending, CheckoutURL: "http://checkout.local"}, nil
 		},
 	}
-	h := NewInvoiceHandler(svc, ppiSvc)
+	h := NewInvoiceHandler(svc, ppiSvc, nil)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/invoices/{id}/pay", h.HandlePayInvoice)
@@ -178,4 +181,34 @@ func TestHandleGenerateDevInvoice(t *testing.T) {
 	h.HandleGenerateDevInvoice(rec, req)
 
 	assert.Equal(t, http.StatusCreated, rec.Code)
+
+	t.Run("returns 404 when plan has no purchasable item", func(t *testing.T) {
+		createCalled := false
+		svcNoFallback := &mockInvoiceService{
+			createDraftInvoiceFn: func(
+				ctx context.Context, actor eventmodel.Actor, accountID int64, currency money.Currency, items []model.LineItem,
+			) (model.Invoice, error) {
+				createCalled = true
+				return model.Invoice{}, nil
+			},
+		}
+		hMissing := NewInvoiceHandler(svcNoFallback, nil, &mockItemService{err: itemmodel.ErrPurchasableItemNotFound})
+
+		reqMissing := httptest.NewRequest(http.MethodPost, "/api/v1/dev/invoices/generate", bytes.NewReader(body))
+		recMissing := httptest.NewRecorder()
+		hMissing.HandleGenerateDevInvoice(recMissing, reqMissing)
+
+		assert.Equal(t, http.StatusNotFound, recMissing.Code)
+		assert.False(t, createCalled)
+	})
+
+	t.Run("returns 422 when resolved purchasable item has invalid id", func(t *testing.T) {
+		hInvalidItem := NewInvoiceHandler(svc, nil, &mockItemService{item: itemmodel.PurchasableItem{ID: 0, Name: "Invalid"}})
+
+		reqInvalidItem := httptest.NewRequest(http.MethodPost, "/api/v1/dev/invoices/generate", bytes.NewReader(body))
+		recInvalidItem := httptest.NewRecorder()
+		hInvalidItem.HandleGenerateDevInvoice(recInvalidItem, reqInvalidItem)
+
+		assert.Equal(t, http.StatusUnprocessableEntity, recInvalidItem.Code)
+	})
 }

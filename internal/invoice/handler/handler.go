@@ -12,7 +12,6 @@ import (
 	"github.com/thec1oud/billing/internal/infra/api/response"
 	"github.com/thec1oud/billing/internal/infra/logger"
 	"github.com/thec1oud/billing/internal/invoice/model"
-	"github.com/thec1oud/billing/internal/invoice/repository"
 	"github.com/thec1oud/billing/internal/ppi"
 	itemmodel "github.com/thec1oud/billing/internal/purchasable_item/model"
 	eventmodel "github.com/thec1oud/billing/internal/shared/eventstore/model"
@@ -52,15 +51,11 @@ type InvoiceHandler struct {
 	log     *slog.Logger
 }
 
-func NewInvoiceHandler(svc InvoiceService, ppi PPIService, itemSvc ...PurchasableItemService) *InvoiceHandler {
-	var items PurchasableItemService
-	if len(itemSvc) > 0 {
-		items = itemSvc[0]
-	}
+func NewInvoiceHandler(svc InvoiceService, ppi PPIService, itemSvc PurchasableItemService) *InvoiceHandler {
 	return &InvoiceHandler{
 		svc:     svc,
 		ppi:     ppi,
-		itemSvc: items,
+		itemSvc: itemSvc,
 		log:     logger.ForComponent("invoice_handler"),
 	}
 }
@@ -86,7 +81,7 @@ func (h *InvoiceHandler) HandleGetInvoice(w http.ResponseWriter, r *http.Request
 
 	inv, err := h.svc.Get(r.Context(), id)
 	if err != nil {
-		if errors.Is(err, repository.ErrInvoiceNotFound) {
+		if errors.Is(err, model.ErrInvoiceNotFound) {
 			response.Write(w, http.StatusNotFound, &response.ErrorResponse{
 				Code:    "NOT_FOUND",
 				Message: err.Error(),
@@ -184,7 +179,7 @@ func (h *InvoiceHandler) HandlePayInvoice(w http.ResponseWriter, r *http.Request
 
 	inv, err := h.svc.Get(r.Context(), invoiceID)
 	if err != nil {
-		if errors.Is(err, repository.ErrInvoiceNotFound) {
+		if errors.Is(err, model.ErrInvoiceNotFound) {
 			response.Write(w, http.StatusNotFound, &response.ErrorResponse{
 				Code:    "NOT_FOUND",
 				Message: err.Error(),
@@ -252,28 +247,36 @@ func (h *InvoiceHandler) HandleGenerateDevInvoice(w http.ResponseWriter, r *http
 		return
 	}
 
-	var itemID int64
-	itemName := "Dev Mock Subscription Charge"
-
-	if h.itemSvc != nil {
-		item, err := h.itemSvc.GetByPlanID(r.Context(), in.PlanID)
-		if err != nil {
-			response.WriteError(w, h.log, "find plan purchasable item failed", fmt.Errorf("find plan purchasable item: %w", err))
-			return
-		}
-		itemID = item.ID
-		itemName = item.Name
+	if h.itemSvc == nil {
+		response.WriteError(w, h.log, "purchasable item service unavailable", errors.New("purchasable item service is not configured"))
+		return
 	}
 
-	if itemID <= 0 {
-		itemID = in.PlanID
+	item, err := h.itemSvc.GetByPlanID(r.Context(), in.PlanID)
+	if err != nil {
+		if errors.Is(err, itemmodel.ErrPurchasableItemNotFound) {
+			response.Write(w, http.StatusNotFound, &response.ErrorResponse{
+				Code:    "NOT_FOUND",
+				Message: "No purchasable item found for plan",
+			})
+			return
+		}
+		response.WriteError(w, h.log, "find plan purchasable item failed", fmt.Errorf("find plan purchasable item: %w", err))
+		return
+	}
+	if item.ID <= 0 {
+		response.Write(w, http.StatusUnprocessableEntity, &response.ErrorResponse{
+			Code:    "INVALID_ITEM",
+			Message: "Plan purchasable item has invalid id",
+		})
+		return
 	}
 
 	amount := money.MustNew(1000, money.Currency("ETB"))
 	lineItems := []model.LineItem{
 		{
-			ItemID:        itemID,
-			Description:   itemName,
+			ItemID:        item.ID,
+			Description:   item.Name,
 			QuantityValue: 1,
 			QuantityUnit:  "units",
 			UnitAmount:    amount,

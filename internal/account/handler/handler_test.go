@@ -21,7 +21,9 @@ type mockAccountService struct {
 	reactivateFn       func(ctx context.Context, actor eventmodel.Actor, accountID int64) (model.Account, error)
 	suspendFn          func(ctx context.Context, actor eventmodel.Actor, accountID int64, reason string) (model.Account, error)
 	closeFn            func(ctx context.Context, actor eventmodel.Actor, accountID int64, reason string) (model.Account, error)
-	addPaymentMethodFn func(ctx context.Context, actor eventmodel.Actor, accountID int64, paymentMethodID string) (model.Account, error)
+	addPaymentMethodFn func(
+		ctx context.Context, actor eventmodel.Actor, accountID int64, in model.AddPaymentMethodInput,
+	) (model.Account, error)
 }
 
 func (m *mockAccountService) Create(ctx context.Context, actor eventmodel.Actor, in model.CreateInput) (model.Account, error) {
@@ -67,10 +69,10 @@ func (m *mockAccountService) Close(ctx context.Context, actor eventmodel.Actor, 
 }
 
 func (m *mockAccountService) AddPaymentMethod(
-	ctx context.Context, actor eventmodel.Actor, accountID int64, paymentMethodID string,
+	ctx context.Context, actor eventmodel.Actor, accountID int64, in model.AddPaymentMethodInput,
 ) (model.Account, error) {
 	if m.addPaymentMethodFn != nil {
-		return m.addPaymentMethodFn(ctx, actor, accountID, paymentMethodID)
+		return m.addPaymentMethodFn(ctx, actor, accountID, in)
 	}
 	return model.Account{AccountID: accountID}, nil
 }
@@ -280,7 +282,12 @@ func TestHandleCloseAndPaymentMethod(t *testing.T) {
 		closeFn: func(ctx context.Context, actor eventmodel.Actor, accountID int64, reason string) (model.Account, error) {
 			return model.Account{AccountID: accountID, Status: model.StatusClosed}, nil
 		},
-		addPaymentMethodFn: func(ctx context.Context, actor eventmodel.Actor, accountID int64, paymentMethodID string) (model.Account, error) {
+		addPaymentMethodFn: func(
+			ctx context.Context, actor eventmodel.Actor, accountID int64, in model.AddPaymentMethodInput,
+		) (model.Account, error) {
+			if in.PaymentMethodID == "pm_dup" {
+				return model.Account{}, model.ErrDuplicatePaymentMethod
+			}
 			return model.Account{AccountID: accountID}, nil
 		},
 	}
@@ -296,13 +303,41 @@ func TestHandleCloseAndPaymentMethod(t *testing.T) {
 		t.Fatalf("close expected 200, got %d", rec.Code)
 	}
 
-	// Test Add Payment Method
-	body, _ = json.Marshal(map[string]string{"payment_method_id": "pm_12345"})
+	// Test Add Payment Method (valid)
+	body, _ = json.Marshal(map[string]string{
+		"payment_method_id": "pm_12345",
+		"provider_code":     "chapa",
+		"payment_type_code": "mobile_money",
+	})
 	req = httptest.NewRequest(http.MethodPost, "/api/v1/accounts/1/payment-methods", bytes.NewReader(body))
 	req.SetPathValue("accountID", "1")
 	rec = httptest.NewRecorder()
 	h.HandleAddPaymentMethod(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("add payment method expected 200, got %d", rec.Code)
+	}
+
+	// Test Add Payment Method (missing provider/type)
+	body, _ = json.Marshal(map[string]string{"payment_method_id": "pm_12345"})
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/accounts/1/payment-methods", bytes.NewReader(body))
+	req.SetPathValue("accountID", "1")
+	rec = httptest.NewRecorder()
+	h.HandleAddPaymentMethod(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing provider_code expected 400, got %d", rec.Code)
+	}
+
+	// Test Add Payment Method (duplicate returns 409)
+	body, _ = json.Marshal(map[string]string{
+		"payment_method_id": "pm_dup",
+		"provider_code":     "stripe",
+		"payment_type_code": "card",
+	})
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/accounts/1/payment-methods", bytes.NewReader(body))
+	req.SetPathValue("accountID", "1")
+	rec = httptest.NewRecorder()
+	h.HandleAddPaymentMethod(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate payment method expected 409, got %d", rec.Code)
 	}
 }

@@ -15,8 +15,46 @@ linters:
     - unused
     - lll
     - revive
+    - depguard
 
   settings:
+    depguard:
+      rules:
+        no-fake-adapter-in-prod:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!$test"
+            - "!**/cmd/**"
+          deny:
+            - pkg: "github.com/thec1oud/billing/internal/ppi/adapters/fake"
+              desc: "Production packages must not import ppi/adapters/fake; only cmd/ and tests may."
+        no-repo-in-handlers:
+          list-mode: lax
+          files:
+            - "**/handler/*.go"
+            - "!$test"
+          deny:
+            - pkg: "github.com/thec1oud/billing/internal/account/repository"
+              desc: "Handlers must not import repository packages directly; use model or service types."
+            - pkg: "github.com/thec1oud/billing/internal/invoice/repository"
+              desc: "Handlers must not import repository packages directly; use model or service types."
+            - pkg: "github.com/thec1oud/billing/internal/payment_attempt/repository"
+              desc: "Handlers must not import repository packages directly; use model or service types."
+            - pkg: "github.com/thec1oud/billing/internal/plan/repository"
+              desc: "Handlers must not import repository packages directly; use model or service types."
+            - pkg: "github.com/thec1oud/billing/internal/ppi/repository"
+              desc: "Handlers must not import repository packages directly; use model or service types."
+            - pkg: "github.com/thec1oud/billing/internal/purchasable_item/repository"
+              desc: "Handlers must not import repository packages directly; use model or service types."
+            - pkg: "github.com/thec1oud/billing/internal/subscription/repository"
+              desc: "Handlers must not import repository packages directly; use model or service types."
+            - pkg: "github.com/thec1oud/billing/internal/tariff/repository"
+              desc: "Handlers must not import repository packages directly; use model or service types."
+            - pkg: "github.com/thec1oud/billing/internal/shared/eventstore/repository"
+              desc: "Handlers must not import repository packages directly; use model or service types."
+            - pkg: "github.com/thec1oud/billing/internal/shared/statemachine/repository"
+              desc: "Handlers must not import repository packages directly; use model or service types."
     lll:
       line-length: 140
     revive:

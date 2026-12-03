@@ -31,7 +31,3 @@ I-37 reported that volume pricing was calculated as graduated pricing. The curre
 ### Unsupported tariff calculation types
 
 The `tariff_type` lookup contains `STAIRSTEP`, `PACKAGE`, `MATRIX`, and `COMPOSITE`, but `Tariff.CalculateCharge` only calculates `FLAT_FEE`, `PER_UNIT`, and `TIERED_USAGE`. Requests using the four listed types return an unsupported-calculation error.
-
-### Payment methods use a fake-adapter allowlist — [I-35](https://github.com/thec1oud/billing/issues/57)
-
-`AddPaymentMethod` validates payment method IDs against `MockPaymentMethods` in the fake PPI adapter. Only `pm_chapa_active` and `pm_stripe_card_fail` are accepted, and the account repository also resolves their provider/type details from that mock data. Production payment method support is therefore limited to test fixtures.

@@ -19,7 +19,7 @@ import (
 )
 
 var (
-	ErrInvoiceNotFound = errors.New("invoice not found")
+	ErrInvoiceNotFound = model.ErrInvoiceNotFound
 	ErrInvalidStatus   = errors.New("invalid invoice status code")
 )
 
