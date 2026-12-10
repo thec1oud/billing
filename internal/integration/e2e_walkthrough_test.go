@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -93,7 +94,15 @@ func TestE2E_BillingWalkthrough(t *testing.T) {
 	// 2. Wire State Machine Engine
 	smRegistry := sm_registry.New()
 	smRepository := sm_repo.NewPostgresRepository(cluster.DBPool)
-	smEngine := sm_engine.NewEngine(cluster.DBPool, smRepository, smRegistry, sm_engine.WithScripting(scripting.NewPool(0, 0)))
+	eventRepo := eventrepo.NewPostgresEventStore(cluster.DBPool)
+	eventSvc := eventsvc.NewService(eventRepo)
+	smEngine := sm_engine.NewEngine(
+		cluster.DBPool,
+		smRepository,
+		smRegistry,
+		sm_engine.WithEventStore(eventSvc),
+		sm_engine.WithScripting(scripting.NewPool(0, 0)),
+	)
 
 	invoiceRepository := invoicerepo.NewPostgresRepository(cluster.DBPool)
 	statemachine.RegisterStateMachineActions(smRegistry, invoiceRepository)
@@ -112,9 +121,6 @@ func TestE2E_BillingWalkthrough(t *testing.T) {
 	defer smScheduler.Stop()
 
 	// 3. Wire Domain Services
-
-	eventRepo := eventrepo.NewPostgresEventStore(cluster.DBPool)
-	eventSvc := eventsvc.NewService(eventRepo)
 
 	accountRepo := accountrepo.New(cluster.DBPool)
 
@@ -192,6 +198,19 @@ func TestE2E_BillingWalkthrough(t *testing.T) {
 	account, err = accountSvc.Activate(ctx, actor, account.AccountID)
 	if err != nil {
 		t.Fatalf("failed to activate account: %v", err)
+	}
+	var activatedEvents int
+	if err := cluster.DBPool.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM event_log
+		WHERE aggregate_type = 'account'
+		  AND aggregate_id = $1
+		  AND event_type = $2
+	`, strconv.FormatInt(account.AccountID, 10), string(eventmodel.AccountActivated)).Scan(&activatedEvents); err != nil {
+		t.Fatalf("query account activation event: %v", err)
+	}
+	if activatedEvents != 1 {
+		t.Fatalf("expected one account activation event in event_log, got %d", activatedEvents)
 	}
 
 	e2eLog.Info("Account ready\n" + toJSON(account))
