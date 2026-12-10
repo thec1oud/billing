@@ -30,21 +30,27 @@ APP_ENV=development
 APP_PORT=8080
 ENABLE_DEV_ENDPOINTS=false
 LOG_TARGETS=stdout
+HTTP_READ_HEADER_TIMEOUT=5s
+HTTP_READ_TIMEOUT=15s
+HTTP_WRITE_TIMEOUT=30s
+HTTP_IDLE_TIMEOUT=60s
+SHUTDOWN_TIMEOUT=30s
 
 # Database (PostgreSQL)
-DB_HOST=postgres
+DB_HOST=app-db
 DB_PORT=5432
 DB_USER=billing_user
 DB_PASSWORD=billing_password
 DB_NAME=billing_db
+DB_SSLMODE=disable
 
 # Cache & Locking (Redis)
-REDIS_HOST=redis
+REDIS_HOST=app-redis
 REDIS_PORT=6379
 REDIS_PASSWORD=
 
 # Event Broker (RabbitMQ)
-RABBITMQ_HOST=rabbitmq
+RABBITMQ_HOST=app-rabbitmq
 RABBITMQ_PORT=5672
 RABBITMQ_MANAGEMENT_PORT=15672
 RABBITMQ_DEFAULT_USER=rabbit_user
@@ -55,6 +61,8 @@ RABBITMQ_DEFAULT_PASS=rabbit_password
 > The `DB_HOST`, `REDIS_HOST`, and `RABBITMQ_HOST` values should match the service names defined in your `docker-compose.yaml` (as shown above).
 >
 > Development-only invoice generation and fake payment routes are disabled by default. To enable them for local testing, set `ENABLE_DEV_ENDPOINTS=true`; do not enable this setting in production.
+>
+> `REDIS_PASSWORD` may be empty when Redis authentication is disabled. The S3 settings are only required when receipt object storage is initialized; custom S3-compatible endpoints also require an access key and secret.
 
 ### 4. Start the System
 Run the following command in the directory containing your `docker-compose.yaml` and `.env` files:
@@ -73,10 +81,10 @@ docker compose up -d
 
 ## Verifying the Installation
 
-To verify the system is running correctly, you can hit the health check endpoint:
+To check that the process is alive, use `/health`. To check that PostgreSQL and RabbitMQ are ready, use:
 
 ```bash
-curl http://localhost:8080/health
+curl http://localhost:8080/ready
 ```
 
-If everything is wired up correctly, you should receive a 200 OK response indicating that the application is successfully connected to PostgreSQL, Redis, and RabbitMQ.
+The readiness endpoint returns 200 only when PostgreSQL and RabbitMQ are reachable.

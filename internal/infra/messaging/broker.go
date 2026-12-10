@@ -263,6 +263,23 @@ func (b *RabbitBroker) ensureConnection() error {
 	return b.ctx.Err()
 }
 
+func (b *RabbitBroker) Ready(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := b.ctx.Err(); err != nil {
+		return fmt.Errorf("message broker is shutting down: %w", err)
+	}
+
+	b.pubMu.Lock()
+	conn := b.conn
+	b.pubMu.Unlock()
+	if conn == nil || conn.IsClosed() {
+		return fmt.Errorf("rabbitmq connection is closed")
+	}
+	return nil
+}
+
 func (b *RabbitBroker) RegisterConsumerGroup(
 	parentCtx context.Context,
 	queueName string,
@@ -355,7 +372,9 @@ func (b *RabbitBroker) RegisterConsumerGroup(
 
 				// Bound each handler invocation so a stuck downstream call cannot hold a delivery forever.
 				msgCtx, cancel := context.WithTimeout(parentCtx, b.handlerTimeout)
+				stopCancel := context.AfterFunc(b.ctx, cancel)
 				handlerErr := handler(msgCtx, d.Body)
+				stopCancel()
 				cancel()
 				if handlerErr != nil {
 					count := retryCount(d.Headers)
@@ -407,7 +426,13 @@ func (b *RabbitBroker) Close() error {
 	b.wg.Wait() // Wait for all background goroutines to finish processing
 	b.pubMu.Lock()
 	b.resetPublisher()
+	conn := b.conn
 	b.pubMu.Unlock()
+	if conn != nil && !conn.IsClosed() {
+		if err := conn.Close(); err != nil {
+			return fmt.Errorf("close rabbitmq connection: %w", err)
+		}
+	}
 	return nil
 }
 

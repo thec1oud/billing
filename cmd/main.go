@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -66,7 +68,7 @@ func main() {
 	}
 }
 
-func run() error {
+func run() (runErr error) {
 	ctx := context.Background()
 	cfg, err := config.Load()
 	if err != nil {
@@ -86,20 +88,40 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("infrastructure: %w", err)
 	}
+
+	var srv *api.Server
+	var rabbitBroker *messaging.RabbitBroker
+	var cancelWorkers context.CancelFunc
+	var stopWorkers []func()
+	var shutdownOnce sync.Once
+	var shutdownErr error
+	shutdown := func(shutdownCtx context.Context) error {
+		shutdownOnce.Do(func() {
+			var stopHTTP func(context.Context) error
+			if srv != nil {
+				stopHTTP = srv.Shutdown
+			}
+			var closeBroker func() error
+			if rabbitBroker != nil {
+				closeBroker = rabbitBroker.Close
+			}
+			shutdownErr = shutdownResources(
+				shutdownCtx,
+				stopHTTP,
+				cancelWorkers,
+				stopWorkers,
+				closeBroker,
+				func() error { return deps.Close(context.Background()) },
+			)
+		})
+		return shutdownErr
+	}
 	defer func() {
-		if deps.Rabbit != nil {
-			_ = deps.Rabbit.Close()
-		}
-		if deps.Redis != nil {
-			_ = deps.Redis.Close()
-		}
-		if deps.Pool != nil {
-			deps.Pool.Close()
-		}
-		if deps.DB != nil {
-			_ = deps.DB.Close(ctx)
+		if err := shutdown(context.Background()); err != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("shutdown: %w", err))
 		}
 	}()
+
 	if err := database.RunMigrations(deps.DB); err != nil {
 		return fmt.Errorf("migrations: %w", err)
 	}
@@ -133,25 +155,17 @@ func run() error {
 		}
 	}
 
-	smPublisher := outbox.NewPublisher(deps.Pool, smRepository, smRegistry, outbox.Config{})
-	smPublisher.Start(sigCtx)
-	defer smPublisher.Stop()
-
-	smScheduler := scheduler.NewPoller(smEngine, smRepository, scheduler.Config{})
-	smScheduler.Start(sigCtx)
-	defer smScheduler.Stop()
-
 	// 8. Initialize Messaging Broker Topology
-	rabbitBroker, err := messaging.NewRabbitBroker(deps.Rabbit, messaging.WithDialer(func() (*amqp091.Connection, error) {
+	rabbitBroker, err = messaging.NewRabbitBroker(deps.Rabbit, messaging.WithDialer(func() (*amqp091.Connection, error) {
 		return storage.DialRabbitMQ(cfg)
 	}))
 	if err != nil {
 		return fmt.Errorf("messaging broker: %w", err)
 	}
+	deps.Rabbit = nil
 	if err := rabbitBroker.InitTopology(ctx); err != nil {
 		return fmt.Errorf("broker topology init: %w", err)
 	}
-	defer func() { _ = rabbitBroker.Close() }()
 
 	//  Initialize Payment Attempt Repository & Service
 	paymentAttemptRepo := attemptRepo.NewPostgresRepository(deps.Pool)
@@ -196,7 +210,7 @@ func run() error {
 	invoiceSvc := invoicesvc.NewService(deps.Pool, eventSvc, ppiService, invoiceRepository, smEngine)
 
 	// Configure & Start HTTP Server
-	srv := api.NewServer(cfg, api.Deps{
+	srv = api.NewServer(cfg, api.Deps{
 		Pool:                   deps.Pool,
 		AccountService:         accountSvc,
 		PlanService:            planSvc,
@@ -207,20 +221,30 @@ func run() error {
 		PPIService:             ppiService,
 		Broker:                 rabbitBroker,
 	})
+
+	workerCtx, workerCancel := context.WithCancel(context.Background())
+	cancelWorkers = workerCancel
+	smPublisher := outbox.NewPublisher(deps.Pool, smRepository, smRegistry, outbox.Config{})
+	smScheduler := scheduler.NewPoller(smEngine, smRepository, scheduler.Config{})
+	smPublisher.Start(workerCtx)
+	smScheduler.Start(workerCtx)
+	stopWorkers = []func(){smScheduler.Stop, smPublisher.Stop}
+
 	srv.Start()
 
 	// Set up component logger for the main process
 	log := logger.ForComponent("main")
-	log.Info("All background services wired successfully. Application layer online.", slog.String("port", cfg.AppPort))
+	log.Info("All background services wired successfully. Application layer online.", slog.Int("port", cfg.AppPort))
 
 	<-sigCtx.Done()
 	log.Info("Shutting down billing service gracefully...")
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Error("HTTP Server Shutdown error", logger.Err(err))
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	err = shutdown(shutdownCtx)
+	cancel()
+	if err != nil {
+		log.Error("Billing service shutdown failed", logger.Err(err))
+		return err
 	}
 	log.Info("Billing service stopped successfully.")
 	return nil

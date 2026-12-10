@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	accountHandlers "github.com/thec1oud/billing/internal/account/handler"
 	"github.com/thec1oud/billing/internal/config"
@@ -19,8 +20,13 @@ import (
 )
 
 type Server struct {
-	srv *http.Server
-	log *slog.Logger
+	srv      *http.Server
+	log      *slog.Logger
+	requests *requestTracker
+}
+
+type brokerReadiness interface {
+	Ready(context.Context) error
 }
 
 // NewServer wires all module route handlers onto the mux and configures the HTTP server.
@@ -32,6 +38,27 @@ func NewServer(cfg *config.Config, deps Deps) *Server {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
+
+	log := logger.ForComponent("http_server")
+	mux.Handle("GET /ready", readinessHandler(
+		func(ctx context.Context) error {
+			if deps.Pool == nil {
+				return errors.New("database pool is not configured")
+			}
+			return deps.Pool.Ping(ctx)
+		},
+		func(ctx context.Context) error {
+			if deps.Broker == nil {
+				return errors.New("message broker is not configured")
+			}
+			checker, ok := deps.Broker.(brokerReadiness)
+			if !ok {
+				return errors.New("message broker does not support readiness checks")
+			}
+			return checker.Ready(ctx)
+		},
+		log,
+	))
 
 	if deps.AccountService != nil {
 		accountHandler := accountHandlers.NewAccountHandler(deps.AccountService)
@@ -87,15 +114,57 @@ func NewServer(cfg *config.Config, deps Deps) *Server {
 		mux.HandleFunc("POST /api/v1/webhooks/{provider}", ppiHandler.HandleWebhook)
 	}
 
-	var handler http.Handler = mux
+	requests := newRequestTracker()
+	readHeaderTimeout := cfg.HTTPReadHeaderTimeout
+	if readHeaderTimeout <= 0 {
+		readHeaderTimeout = config.DefaultHTTPReadHeaderTimeout
+	}
+	readTimeout := cfg.HTTPReadTimeout
+	if readTimeout <= 0 {
+		readTimeout = config.DefaultHTTPReadTimeout
+	}
+	writeTimeout := cfg.HTTPWriteTimeout
+	if writeTimeout <= 0 {
+		writeTimeout = config.DefaultHTTPWriteTimeout
+	}
+	idleTimeout := cfg.HTTPIdleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = config.DefaultHTTPIdleTimeout
+	}
 
 	return &Server{
 		srv: &http.Server{
-			Addr:    fmt.Sprintf(":%s", cfg.AppPort),
-			Handler: logger.RequestLogger(handler),
+			Addr:              fmt.Sprintf(":%d", cfg.AppPort),
+			Handler:           requests.Middleware(logger.RequestLogger(mux)),
+			ReadHeaderTimeout: readHeaderTimeout,
+			ReadTimeout:       readTimeout,
+			WriteTimeout:      writeTimeout,
+			IdleTimeout:       idleTimeout,
 		},
-		log: logger.ForComponent("http_server"),
+		log:      log,
+		requests: requests,
 	}
+}
+
+func readinessHandler(databaseReady, brokerReady func(context.Context) error, log *slog.Logger) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+
+		if err := databaseReady(ctx); err != nil {
+			log.Warn("Readiness check failed", slog.String("dependency", "database"), logger.Err(err))
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if err := brokerReady(ctx); err != nil {
+			log.Warn("Readiness check failed", slog.String("dependency", "message_broker"), logger.Err(err))
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ready"}`))
+	})
 }
 
 // Start launches the HTTP server listener in a non-blocking background goroutine.
@@ -111,7 +180,15 @@ func (s *Server) Start() {
 // Shutdown gracefully stops the server, waiting for outstanding connection processing.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.log.Info("Shutting down HTTP server gracefully...")
-	return s.srv.Shutdown(ctx)
+	shutdownErr := s.srv.Shutdown(ctx)
+	if shutdownErr != nil {
+		closeErr := s.srv.Close()
+		if err := s.requests.wait(context.Background()); err != nil {
+			return errors.Join(shutdownErr, closeErr, err)
+		}
+		return errors.Join(shutdownErr, closeErr)
+	}
+	return s.requests.wait(context.Background())
 }
 
 func (s *Server) Handler() http.Handler {
