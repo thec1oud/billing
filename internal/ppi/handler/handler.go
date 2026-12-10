@@ -57,10 +57,11 @@ type AttemptPaymentRequest struct {
 
 func (h *PPIHandler) HandleAttemptPayment(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	log := logger.FromContext(ctx, h.log)
 
 	var req AttemptPaymentRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		h.log.Warn("Failed to decode checkout payload", logger.Err(err))
+		log.Warn("Failed to decode checkout payload", logger.Err(err))
 		response.Write(w, http.StatusBadRequest, "Invalid JSON payload")
 		return
 	}
@@ -74,7 +75,7 @@ func (h *PPIHandler) HandleAttemptPayment(w http.ResponseWriter, r *http.Request
 
 	result, err := h.svc.ChargePaymentMethod(ctx, req.ProviderCode, req.InvoiceID, amt, idempotencyKey)
 	if err != nil {
-		h.log.Error("Failed to charge payment method", logger.Err(err))
+		log.Error("Failed to charge payment method", logger.Err(err))
 		response.Write(w, http.StatusInternalServerError, "Failed to initiate checkout")
 		return
 	}
@@ -83,6 +84,7 @@ func (h *PPIHandler) HandleAttemptPayment(w http.ResponseWriter, r *http.Request
 }
 
 func (h *PPIHandler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
+	log := logger.FromContext(r.Context(), h.log)
 	providerCode := extractProviderCode(r)
 	if providerCode == "" {
 		response.Write(w, http.StatusBadRequest, &response.ErrorResponse{
@@ -104,7 +106,7 @@ func (h *PPIHandler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 	// 1. Parse and verify webhook signature using provider adapter
 	payload, err := parser.ParseWebhook(r)
 	if err != nil {
-		h.log.Error("Failed to parse/verify webhook payload", slog.String("provider", providerCode), logger.Err(err))
+		log.Error("Failed to parse/verify webhook payload", slog.String("provider", providerCode), logger.Err(err))
 		response.Write(w, http.StatusBadRequest, &response.ErrorResponse{
 			Code:    "INVALID_SIGNATURE",
 			Message: fmt.Sprintf("Invalid webhook payload or signature: %v", err),
@@ -120,14 +122,14 @@ func (h *PPIHandler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 	if h.svc != nil {
 		isPublished, err = h.svc.ProcessWebhook(ctx, payload)
 		if err != nil {
-			h.log.Error("Service failed to process webhook; returning HTTP 500", slog.String("provider", payload.ProviderCode), logger.Err(err))
+			log.Error("Service failed to process webhook; returning HTTP 500", slog.String("provider", payload.ProviderCode), logger.Err(err))
 			parser.RespondWebhook(w, r, ppi.WebhookResponseError, payload)
 			return
 		}
 	}
 
 	if isPublished {
-		h.log.Info(
+		log.Info(
 			"Duplicate published webhook event ignored",
 			slog.String("provider", payload.ProviderCode),
 			slog.String("provider_tx_id", payload.ProviderTxID),

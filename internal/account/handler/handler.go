@@ -61,7 +61,7 @@ func (h *AccountHandler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	actor := eventmodel.Actor{Type: eventmodel.ActorTypeSystem, ID: "account-handler"}
 	created, err := h.svc.Create(r.Context(), actor, input)
 	if err != nil {
-		response.WriteError(w, h.log, "create account failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "create account failed", err)
 		return
 	}
 	response.Write(w, http.StatusCreated, created)
@@ -78,7 +78,7 @@ func (h *AccountHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	}
 	account, err := h.svc.Get(r.Context(), id)
 	if err != nil {
-		response.WriteError(w, h.log, "get account failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "get account failed", err)
 		return
 	}
 	response.Write(w, http.StatusOK, account)
@@ -96,7 +96,7 @@ func (h *AccountHandler) HandleActivate(w http.ResponseWriter, r *http.Request) 
 	actor := eventmodel.Actor{Type: eventmodel.ActorTypeSystem, ID: "account-handler"}
 	account, err := h.svc.Activate(r.Context(), actor, id)
 	if err != nil {
-		response.WriteError(w, h.log, "activate account failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "activate account failed", err)
 		return
 	}
 	response.Write(w, http.StatusOK, account)
@@ -114,7 +114,7 @@ func (h *AccountHandler) HandleReactivate(w http.ResponseWriter, r *http.Request
 	actor := eventmodel.Actor{Type: eventmodel.ActorTypeSystem, ID: "account-handler"}
 	account, err := h.svc.Reactivate(r.Context(), actor, id)
 	if err != nil {
-		response.WriteError(w, h.log, "reactivate account failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "reactivate account failed", err)
 		return
 	}
 	response.Write(w, http.StatusOK, account)
@@ -139,7 +139,7 @@ func (h *AccountHandler) HandleSuspend(w http.ResponseWriter, r *http.Request) {
 	actor := eventmodel.Actor{Type: eventmodel.ActorTypeSystem, ID: "account-handler"}
 	account, err := h.svc.Suspend(r.Context(), actor, id, body.Reason)
 	if err != nil {
-		response.WriteError(w, h.log, "suspend account failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "suspend account failed", err)
 		return
 	}
 	response.Write(w, http.StatusOK, account)
@@ -164,7 +164,7 @@ func (h *AccountHandler) HandleClose(w http.ResponseWriter, r *http.Request) {
 	actor := eventmodel.Actor{Type: eventmodel.ActorTypeSystem, ID: "account-handler"}
 	account, err := h.svc.Close(r.Context(), actor, id, body.Reason)
 	if err != nil {
-		response.WriteError(w, h.log, "close account failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "close account failed", err)
 		return
 	}
 	response.Write(w, http.StatusOK, account)
@@ -189,7 +189,7 @@ func (h *AccountHandler) HandleAddPaymentMethod(w http.ResponseWriter, r *http.R
 	actor := eventmodel.Actor{Type: eventmodel.ActorTypeSystem, ID: "account-handler"}
 	account, err := h.svc.AddPaymentMethod(r.Context(), actor, id, body.PaymentMethodID)
 	if err != nil {
-		response.WriteError(w, h.log, "add payment method failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "add payment method failed", err)
 		return
 	}
 	response.Write(w, http.StatusOK, account)

@@ -73,7 +73,7 @@ func (h *PlanHandler) HandleCreatePlan(
 	if err != nil {
 		response.WriteError(
 			w,
-			h.log,
+			logger.FromContext(r.Context(), h.log),
 			"create plan failed",
 			err,
 		)
@@ -97,7 +97,7 @@ func (h *PlanHandler) HandleListPlans(
 	if err != nil {
 		response.WriteError(
 			w,
-			h.log,
+			logger.FromContext(r.Context(), h.log),
 			"list plans failed",
 			err,
 		)

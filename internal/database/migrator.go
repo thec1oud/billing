@@ -4,7 +4,6 @@ import (
 	"embed"
 	"errors"
 	"fmt"
-	"log/slog"
 
 	"github.com/golang-migrate/migrate/v4"
 	migratorPgx "github.com/golang-migrate/migrate/v4/database/pgx/v5"
@@ -43,7 +42,7 @@ func RunMigrations(conn *pgx.Conn) error {
 	}
 	defer func() {
 		if srcErr, dbErr := m.Close(); srcErr != nil || dbErr != nil {
-			log.Error("failed to close migrator instance", slog.Any("src_err", srcErr), slog.Any("db_err", dbErr))
+			log.Error("failed to close migrator instance", logger.Err(errors.Join(srcErr, dbErr)))
 		}
 	}()
 

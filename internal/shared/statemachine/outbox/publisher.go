@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/thec1oud/billing/internal/infra/logger"
 	"github.com/thec1oud/billing/internal/shared/statemachine/model"
 	"github.com/thec1oud/billing/internal/shared/statemachine/registry"
 	"github.com/thec1oud/billing/internal/shared/statemachine/repository"
@@ -68,17 +69,30 @@ type Publisher struct {
 	repo     *repository.PostgresRepository
 	registry *registry.Registry
 	cfg      Config
+	log      *slog.Logger
 
 	stopCh chan struct{}
 	doneCh chan struct{}
 }
 
-func NewPublisher(pool *pgxpool.Pool, repo *repository.PostgresRepository, reg *registry.Registry, cfg Config) *Publisher {
+func NewPublisher(
+	pool *pgxpool.Pool,
+	repo *repository.PostgresRepository,
+	reg *registry.Registry,
+	cfg Config,
+	logs ...*slog.Logger,
+) *Publisher {
+	log := logger.ForComponent("statemachine_outbox")
+	if len(logs) > 0 {
+		log = logs[0]
+	}
+
 	return &Publisher{
 		pool:     pool,
 		repo:     repo,
 		registry: reg,
 		cfg:      cfg.withDefaults(),
+		log:      log,
 		stopCh:   make(chan struct{}),
 		doneCh:   make(chan struct{}),
 	}
@@ -112,11 +126,11 @@ func (p *Publisher) run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if err := p.Tick(ctx); err != nil {
-				slog.Error("outbox publisher tick failed", "error", err)
+				p.log.Error("outbox publisher tick failed", logger.Err(err))
 			}
 		case <-reapTicker.C:
 			if _, err := p.Reap(ctx); err != nil {
-				slog.Error("outbox publisher reap failed", "error", err)
+				p.log.Error("outbox publisher reap failed", logger.Err(err))
 			}
 		}
 	}
@@ -189,18 +203,18 @@ func (p *Publisher) execute(ctx context.Context, row repository.OutboxRow) {
 	}
 
 	if err := p.repo.MarkOutboxPublished(ctx, nil, row.OutboxID); err != nil {
-		slog.Error("mark outbox published failed", "outbox_id", row.OutboxID, "error", err)
+		p.log.Error("mark outbox published failed", slog.Int64("outbox_id", row.OutboxID), logger.Err(err))
 	}
 }
 
 func (p *Publisher) terminal(ctx context.Context, row repository.OutboxRow, cause error) {
 	if row.Attempts >= p.cfg.MaxAttempts {
 		if err := p.repo.MarkOutboxFailed(ctx, nil, row.OutboxID, cause.Error()); err != nil {
-			slog.Error("mark outbox failed failed", "outbox_id", row.OutboxID, "error", err)
+			p.log.Error("mark outbox failed failed", slog.Int64("outbox_id", row.OutboxID), logger.Err(err))
 		}
 		return
 	}
 	if err := p.repo.MarkOutboxRetry(ctx, nil, row.OutboxID, cause.Error()); err != nil {
-		slog.Error("mark outbox retry failed", "outbox_id", row.OutboxID, "error", err)
+		p.log.Error("mark outbox retry failed", slog.Int64("outbox_id", row.OutboxID), logger.Err(err))
 	}
 }

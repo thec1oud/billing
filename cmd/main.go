@@ -145,11 +145,22 @@ func run() error {
 		}
 	}
 
-	smPublisher := outbox.NewPublisher(deps.Pool, smRepository, smRegistry, outbox.Config{})
+	smPublisher := outbox.NewPublisher(
+		deps.Pool,
+		smRepository,
+		smRegistry,
+		outbox.Config{},
+		logger.ForComponent("statemachine_outbox"),
+	)
 	smPublisher.Start(sigCtx)
 	defer smPublisher.Stop()
 
-	smScheduler := scheduler.NewPoller(smEngine, smRepository, scheduler.Config{})
+	smScheduler := scheduler.NewPoller(
+		smEngine,
+		smRepository,
+		scheduler.Config{},
+		logger.ForComponent("statemachine_scheduler"),
+	)
 	smScheduler.Start(sigCtx)
 	defer smScheduler.Stop()
 

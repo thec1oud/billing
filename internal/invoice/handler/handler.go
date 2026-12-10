@@ -93,7 +93,7 @@ func (h *InvoiceHandler) HandleGetInvoice(w http.ResponseWriter, r *http.Request
 			})
 			return
 		}
-		response.WriteError(w, h.log, "get invoice failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "get invoice failed", err)
 		return
 	}
 
@@ -125,7 +125,7 @@ func (h *InvoiceHandler) HandleListInvoices(w http.ResponseWriter, r *http.Reque
 
 	invoices, err := lister.ListInvoices(r.Context(), accountID)
 	if err != nil {
-		response.WriteError(w, h.log, "list invoices failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "list invoices failed", err)
 		return
 	}
 
@@ -191,7 +191,7 @@ func (h *InvoiceHandler) HandlePayInvoice(w http.ResponseWriter, r *http.Request
 			})
 			return
 		}
-		response.WriteError(w, h.log, "get invoice failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "get invoice failed", err)
 		return
 	}
 
@@ -205,7 +205,7 @@ func (h *InvoiceHandler) HandlePayInvoice(w http.ResponseWriter, r *http.Request
 
 	result, err := h.ppi.ChargePaymentMethod(r.Context(), in.ProviderCode, invoiceID, inv.AmountDue, in.IdempotencyKey)
 	if err != nil {
-		response.WriteError(w, h.log, "charge payment method failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "charge payment method failed", err)
 		return
 	}
 
@@ -258,7 +258,12 @@ func (h *InvoiceHandler) HandleGenerateDevInvoice(w http.ResponseWriter, r *http
 	if h.itemSvc != nil {
 		item, err := h.itemSvc.GetByPlanID(r.Context(), in.PlanID)
 		if err != nil {
-			response.WriteError(w, h.log, "find plan purchasable item failed", fmt.Errorf("find plan purchasable item: %w", err))
+			response.WriteError(
+				w,
+				logger.FromContext(r.Context(), h.log),
+				"find plan purchasable item failed",
+				fmt.Errorf("find plan purchasable item: %w", err),
+			)
 			return
 		}
 		itemID = item.ID
@@ -284,13 +289,18 @@ func (h *InvoiceHandler) HandleGenerateDevInvoice(w http.ResponseWriter, r *http
 	actor := eventmodel.Actor{Type: "system", ID: "web_dev_endpoint"}
 	draftInv, err := h.svc.CreateDraftInvoice(r.Context(), actor, in.AccountID, "ETB", lineItems)
 	if err != nil {
-		response.WriteError(w, h.log, "create dev invoice draft failed", fmt.Errorf("create dev invoice: %w", err))
+		response.WriteError(
+			w,
+			logger.FromContext(r.Context(), h.log),
+			"create dev invoice draft failed",
+			fmt.Errorf("create dev invoice: %w", err),
+		)
 		return
 	}
 
 	finalInv, err := h.svc.FinalizeInvoice(r.Context(), actor, draftInv.InvoiceID, 14)
 	if err != nil {
-		response.WriteError(w, h.log, "finalize dev invoice failed", fmt.Errorf("finalize dev invoice: %w", err))
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "finalize dev invoice failed", fmt.Errorf("finalize dev invoice: %w", err))
 		return
 	}
 
