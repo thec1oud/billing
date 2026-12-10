@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/thec1oud/billing/internal/invoice/statemachine"
 	"github.com/thec1oud/billing/internal/invoice/model"
 	invoicerepo "github.com/thec1oud/billing/internal/invoice/repository"
 	invoiceservice "github.com/thec1oud/billing/internal/invoice/service"
+	"github.com/thec1oud/billing/internal/invoice/statemachine"
 	eventmodel "github.com/thec1oud/billing/internal/shared/eventstore/model"
 	eventrepo "github.com/thec1oud/billing/internal/shared/eventstore/repository"
 	eventservice "github.com/thec1oud/billing/internal/shared/eventstore/service"
@@ -35,7 +35,7 @@ func TestService_CreateDraftInvoice_Validation(t *testing.T) {
 
 	smRegistry := registry.New()
 	smRepo := sm_repo.NewPostgresRepository(pool)
-	smEngine := engine.NewEngine(pool, smRepo, smRegistry)
+	smEngine := engine.NewEngine(pool, smRepo, smRegistry, engine.WithEventStore(eSvc))
 
 	statemachine.RegisterStateMachineActions(smRegistry, repo)
 	_, err = loader.Publish(ctx, pool, smRepo, smRegistry, statemachine.BuildInvoiceDefinitionSpec())
@@ -91,7 +91,7 @@ func TestService_DraftAndFinalize_Lifecycle(t *testing.T) {
 
 	smRegistry := registry.New()
 	smRepo := sm_repo.NewPostgresRepository(pool)
-	smEngine := engine.NewEngine(pool, smRepo, smRegistry)
+	smEngine := engine.NewEngine(pool, smRepo, smRegistry, engine.WithEventStore(eSvc))
 
 	statemachine.RegisterStateMachineActions(smRegistry, repo)
 	_, err = loader.Publish(ctx, pool, smRepo, smRegistry, statemachine.BuildInvoiceDefinitionSpec())
