@@ -15,6 +15,7 @@ linters:
     - unused
     - lll
     - revive
+    - sloglint
 
   settings:
     lll:
