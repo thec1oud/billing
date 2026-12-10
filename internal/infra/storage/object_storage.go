@@ -43,11 +43,23 @@ func NewObjectStorage(ctx context.Context, cfg *appconfig.Config) (ObjectStorage
 	if cfg.S3Bucket == "" {
 		return nil, fmt.Errorf("S3Bucket is not configured")
 	}
+	if cfg.S3Region == "" {
+		return nil, fmt.Errorf("S3Region is required when object storage is enabled")
+	}
+	if (cfg.S3AccessKey == "") != (cfg.S3SecretKey == "") {
+		return nil, fmt.Errorf("S3_ACCESS_KEY and S3_SECRET_KEY must be configured together")
+	}
+	if cfg.S3Endpoint != "" && cfg.S3AccessKey == "" {
+		return nil, fmt.Errorf("S3_ACCESS_KEY and S3_SECRET_KEY are required for a custom S3 endpoint")
+	}
 
-	awsCfg, err := config.LoadDefaultConfig(ctx,
-		config.WithRegion(cfg.S3Region),
-		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(cfg.S3AccessKey, cfg.S3SecretKey, "")),
-	)
+	loadOptions := []func(*config.LoadOptions) error{config.WithRegion(cfg.S3Region)}
+	if cfg.S3AccessKey != "" {
+		loadOptions = append(loadOptions,
+			config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(cfg.S3AccessKey, cfg.S3SecretKey, "")),
+		)
+	}
+	awsCfg, err := config.LoadDefaultConfig(ctx, loadOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("unable to load AWS SDK config: %w", err)
 	}

@@ -51,6 +51,42 @@ func TestNewObjectStorage_MissingBucket(t *testing.T) {
 	}
 }
 
+func TestNewObjectStorage_ValidatesEnabledFeatureConfiguration(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  *appconfig.Config
+	}{
+		{
+			name: "missing region",
+			cfg:  &appconfig.Config{S3Bucket: "test-bucket"},
+		},
+		{
+			name: "partial static credentials",
+			cfg: &appconfig.Config{
+				S3Bucket:    "test-bucket",
+				S3Region:    "us-east-1",
+				S3AccessKey: "test",
+			},
+		},
+		{
+			name: "custom endpoint without credentials",
+			cfg: &appconfig.Config{
+				S3Bucket:   "test-bucket",
+				S3Region:   "us-east-1",
+				S3Endpoint: "http://localhost:9000",
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := NewObjectStorage(context.Background(), test.cfg); err == nil {
+				t.Fatal("NewObjectStorage() succeeded with incomplete configuration")
+			}
+		})
+	}
+}
+
 func TestNewObjectStorage_Success(t *testing.T) {
 	cfg := &appconfig.Config{
 		S3Bucket:    "test-bucket",

@@ -10,6 +10,7 @@ import (
 	"github.com/joho/godotenv"
 
 	"github.com/thec1oud/billing/internal/config"
+	"github.com/thec1oud/billing/internal/infra/storage"
 )
 
 // loadEnv searches upward from the current working directory until it finds .env
@@ -55,14 +56,8 @@ func GetTestPool() (*pgxpool.Pool, error) {
 		dbHost = "localhost"
 	}
 
-	dsn := fmt.Sprintf(
-		"postgres://%s:%s@%s:%s/%s?sslmode=disable",
-		cfg.DBUser,
-		cfg.DBPassword,
-		dbHost,
-		cfg.DBPort,
-		cfg.DBName,
-	)
+	cfg.DBHost = dbHost
+	dsn := storage.PostgresDSN(cfg)
 
 	pool, err := pgxpool.New(context.Background(), dsn)
 	if err != nil {
