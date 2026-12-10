@@ -49,7 +49,7 @@ func (h *SubscriptionHandler) HandleCreateSubscription(w http.ResponseWriter, r 
 	actor := actorFromRequest(r)
 	created, err := h.svc.Create(r.Context(), actor, in)
 	if err != nil {
-		response.WriteError(w, h.log, "create subscription failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "create subscription failed", err)
 		return
 	}
 
@@ -73,7 +73,7 @@ func (h *SubscriptionHandler) HandleGetSubscription(w http.ResponseWriter, r *ht
 
 	sub, err := h.svc.Get(r.Context(), id)
 	if err != nil {
-		response.WriteError(w, h.log, "get subscription failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "get subscription failed", err)
 		return
 	}
 
@@ -105,7 +105,7 @@ func (h *SubscriptionHandler) HandleListAccountSubscriptions(w http.ResponseWrit
 
 	subs, err := h.svc.ListAccountSubscriptions(r.Context(), accountID)
 	if err != nil {
-		response.WriteError(w, h.log, "list subscriptions failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "list subscriptions failed", err)
 		return
 	}
 
@@ -125,7 +125,7 @@ func (h *SubscriptionHandler) HandlePauseSubscription(w http.ResponseWriter, r *
 	actor := actorFromRequest(r)
 	sub, err := h.svc.Pause(r.Context(), actor, id)
 	if err != nil {
-		response.WriteError(w, h.log, "pause subscription failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "pause subscription failed", err)
 		return
 	}
 
@@ -145,7 +145,7 @@ func (h *SubscriptionHandler) HandleResumeSubscription(w http.ResponseWriter, r 
 	actor := actorFromRequest(r)
 	sub, err := h.svc.Resume(r.Context(), actor, id)
 	if err != nil {
-		response.WriteError(w, h.log, "resume subscription failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "resume subscription failed", err)
 		return
 	}
 
@@ -167,7 +167,7 @@ func (h *SubscriptionHandler) HandleCancelSubscription(w http.ResponseWriter, r 
 	actor := actorFromRequest(r)
 	sub, err := h.svc.Cancel(r.Context(), actor, id, atPeriodEnd)
 	if err != nil {
-		response.WriteError(w, h.log, "cancel subscription failed", err)
+		response.WriteError(w, logger.FromContext(r.Context(), h.log), "cancel subscription failed", err)
 		return
 	}
 

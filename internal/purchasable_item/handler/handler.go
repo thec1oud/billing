@@ -38,7 +38,7 @@ func (h *PurchasableItemHandler) HandleList(
 ) {
 	items, err := h.svc.ListAll(r.Context())
 	if err != nil {
-		h.log.Error(
+		logger.FromContext(r.Context(), h.log).Error(
 			"Failed to list purchasable items",
 			logger.Err(err),
 		)

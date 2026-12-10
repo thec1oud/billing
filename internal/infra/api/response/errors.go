@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	accountmodel "github.com/thec1oud/billing/internal/account/model"
+	"github.com/thec1oud/billing/internal/infra/logger"
 	invoicerepository "github.com/thec1oud/billing/internal/invoice/repository"
 	subscriptionmodel "github.com/thec1oud/billing/internal/subscription/model"
 )
@@ -41,9 +42,9 @@ func WriteError(w http.ResponseWriter, log *slog.Logger, context string, err err
 	}
 
 	if status >= 500 {
-		log.Error(context, slog.String("error", err.Error()))
+		log.Error(context, logger.Err(err))
 	} else {
-		log.Warn(context, slog.String("error", err.Error()))
+		log.Warn(context, logger.Err(err))
 	}
 
 	Write(w, status, &ErrorResponse{Code: code, Message: err.Error()})

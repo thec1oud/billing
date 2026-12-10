@@ -84,7 +84,7 @@ func (h *TariffHandler) HandleCreateTariff(
 	if err != nil {
 		response.WriteError(
 			w,
-			h.log,
+			logger.FromContext(r.Context(), h.log),
 			"create tariff failed",
 			err,
 		)
