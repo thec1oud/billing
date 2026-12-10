@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,14 +38,19 @@ import (
 	ppirepo "github.com/thec1oud/billing/internal/ppi/repository"
 	ppisvc "github.com/thec1oud/billing/internal/ppi/service"
 	ppisub "github.com/thec1oud/billing/internal/ppi/subscriber"
+	ppiworker "github.com/thec1oud/billing/internal/ppi/worker"
 	itemrepo "github.com/thec1oud/billing/internal/purchasable_item/repository"
 	itemservice "github.com/thec1oud/billing/internal/purchasable_item/service"
+	receiptmodel "github.com/thec1oud/billing/internal/receipt/model"
+	receiptservice "github.com/thec1oud/billing/internal/receipt/service"
+	receiptworker "github.com/thec1oud/billing/internal/receipt/worker"
 	eventmodel "github.com/thec1oud/billing/internal/shared/eventstore/model"
 	eventrepo "github.com/thec1oud/billing/internal/shared/eventstore/repository"
 	eventsvc "github.com/thec1oud/billing/internal/shared/eventstore/service"
 	"github.com/thec1oud/billing/internal/shared/money"
 	sm_engine "github.com/thec1oud/billing/internal/shared/statemachine/engine"
 	sm_loader "github.com/thec1oud/billing/internal/shared/statemachine/loader"
+	sm_outbox "github.com/thec1oud/billing/internal/shared/statemachine/outbox"
 	sm_registry "github.com/thec1oud/billing/internal/shared/statemachine/registry"
 	sm_repo "github.com/thec1oud/billing/internal/shared/statemachine/repository"
 	"github.com/thec1oud/billing/internal/shared/statemachine/scripting"
@@ -57,6 +64,36 @@ import (
 	tariffrepo "github.com/thec1oud/billing/internal/tariff/repository"
 	tariffservice "github.com/thec1oud/billing/internal/tariff/service"
 )
+
+type memoryReceiptStorage struct {
+	mu      sync.Mutex
+	objects map[string][]byte
+}
+
+func (s *memoryReceiptStorage) UploadFile(_ context.Context, key string, body io.Reader, _ string) error {
+	content, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.objects == nil {
+		s.objects = make(map[string][]byte)
+	}
+	s.objects[key] = content
+	return nil
+}
+
+func (s *memoryReceiptStorage) GetPresignedURL(_ context.Context, key string, _ time.Duration) (string, error) {
+	return "https://receipts.test/" + key, nil
+}
+
+func (s *memoryReceiptStorage) object(key string) ([]byte, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	content, ok := s.objects[key]
+	return content, ok
+}
 
 func TestAPI_E2E_Walkthrough(t *testing.T) {
 	if testing.Short() {
@@ -80,6 +117,7 @@ func TestAPI_E2E_Walkthrough(t *testing.T) {
 
 	smRegistry := sm_registry.New()
 	smRepository := sm_repo.NewPostgresRepository(cluster.DBPool)
+	require.NoError(t, smRegistry.RegisterAction(ppiworker.NewPublishWebhookAction(broker)))
 	eventRepo := eventrepo.NewPostgresEventStore(cluster.DBPool)
 	eventSvc := eventsvc.NewService(eventRepo)
 	smEngine := sm_engine.NewEngine(
@@ -119,7 +157,12 @@ func TestAPI_E2E_Walkthrough(t *testing.T) {
 	paymentAttemptSvc := attemptsvc.NewService(paymentAttemptRepo)
 
 	ppiRepo := ppirepo.NewPostgresRepository()
-	ppiService := ppisvc.NewService(cluster.DBPool, ppiRepo, paymentAttemptSvc, nil)
+	ppiService := ppisvc.NewService(
+		cluster.DBPool,
+		ppiRepo,
+		paymentAttemptSvc,
+		ppiworker.NewWebhookOutboxEnqueuer(paymentAttemptSvc, smRepository),
+	)
 	ppiService.RegisterAdapter(fake.NewFakeAdapter())
 
 	invoiceRepository := invoicerepo.NewPostgresRepository(cluster.DBPool)
@@ -136,10 +179,38 @@ func TestAPI_E2E_Walkthrough(t *testing.T) {
 		ctx,
 		broker,
 		"api_e2e_test_webhook_queue",
-		[]string{"ppi.webhook.payment.*"},
+		[]string{"ppi.webhook.payment.succeeded"},
 		invoiceSubscriber.HandlePaymentWebhook,
 	)
 	require.NoError(t, err)
+
+	receiptWebhookCh := make(chan receiptmodel.ReceiptPayload, 1)
+	receiptWebhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload receiptmodel.ReceiptPayload
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			http.Error(w, "invalid receipt payload", http.StatusBadRequest)
+			return
+		}
+		receiptWebhookCh <- payload
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer receiptWebhook.Close()
+
+	receiptStorage := &memoryReceiptStorage{}
+	receiptConsumer := receiptworker.NewConsumer(
+		broker,
+		invoiceRepository,
+		receiptservice.NewGeneratorService(),
+		receiptservice.NewDeliveryService(&config.Config{ReceiptWebhookURL: receiptWebhook.URL}),
+		receiptStorage,
+	)
+	require.NoError(t, receiptConsumer.Start(ctx))
+
+	smPublisher := sm_outbox.NewPublisher(cluster.DBPool, smRepository, smRegistry, sm_outbox.Config{
+		Interval: 25 * time.Millisecond,
+	})
+	smPublisher.Start(ctx)
+	defer smPublisher.Stop()
 
 	// 3. Setup Server
 	cfg := &config.Config{AppPort: "8080"}
@@ -322,17 +393,25 @@ func TestAPI_E2E_Walkthrough(t *testing.T) {
 	resp = doJSON("POST", "/api/v1/webhooks/fake", webhookPayload, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	// Phase 7: Verification
-	// Wait a moment for RabbitMQ to deliver the message to our subscriber which pays the invoice
-	var finalStatus invoicemodel.Status
-	for i := 0; i < 2; i++ {
-		time.Sleep(100 * time.Millisecond)
-		inv, _ := invoiceRepository.Get(ctx, draftInv.InvoiceID)
-		if inv.Status == invoicemodel.StatusPaid {
-			finalStatus = inv.Status
-			printObj("Paid Invoice", inv)
-			break
-		}
+	// Phase 7: Verify payment processing, receipt upload, and receipt delivery.
+	var deliveredReceipt receiptmodel.ReceiptPayload
+	select {
+	case deliveredReceipt = <-receiptWebhookCh:
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for receipt delivery")
 	}
-	require.Equal(t, invoicemodel.StatusPaid, finalStatus, "invoice should reach PAID status after webhook processing")
+	require.Equal(t, draftInv.InvoiceID, deliveredReceipt.InvoiceID)
+	require.Equal(t, account.AccountID, deliveredReceipt.AccountID)
+
+	objectKey := receiptmodel.GenerateReceiptObjectKey(
+		account.AccountID,
+		receiptmodel.GenerateReceiptID(draftInv.InvoiceID),
+	)
+	pdf, uploaded := receiptStorage.object(objectKey)
+	require.True(t, uploaded, "receipt PDF should be uploaded")
+	require.True(t, bytes.HasPrefix(pdf, []byte("%PDF-")), "uploaded object should contain a PDF")
+
+	paidInvoice, err := invoiceRepository.Get(ctx, draftInv.InvoiceID)
+	require.NoError(t, err)
+	require.Equal(t, invoicemodel.StatusPaid, paidInvoice.Status, "invoice should reach PAID status after webhook processing")
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -11,7 +10,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rabbitmq/amqp091-go"
 
@@ -28,19 +26,22 @@ import (
 	invoiceRepo "github.com/thec1oud/billing/internal/invoice/repository"
 	invoicesvc "github.com/thec1oud/billing/internal/invoice/service"
 	"github.com/thec1oud/billing/internal/invoice/statemachine"
+	invoicesub "github.com/thec1oud/billing/internal/invoice/subscriber"
 	attemptRepo "github.com/thec1oud/billing/internal/payment_attempt/repository"
 	attemptSvc "github.com/thec1oud/billing/internal/payment_attempt/service"
 	planmodel "github.com/thec1oud/billing/internal/plan/model"
 	planrepo "github.com/thec1oud/billing/internal/plan/repository"
 	planservice "github.com/thec1oud/billing/internal/plan/service"
-	"github.com/thec1oud/billing/internal/ppi"
 	"github.com/thec1oud/billing/internal/ppi/adapters/fake"
 	"github.com/thec1oud/billing/internal/ppi/repository"
 	"github.com/thec1oud/billing/internal/ppi/service"
+	ppisub "github.com/thec1oud/billing/internal/ppi/subscriber"
 	"github.com/thec1oud/billing/internal/ppi/worker"
 	itemmodel "github.com/thec1oud/billing/internal/purchasable_item/model"
 	itemrepo "github.com/thec1oud/billing/internal/purchasable_item/repository"
 	itemservice "github.com/thec1oud/billing/internal/purchasable_item/service"
+	receiptservice "github.com/thec1oud/billing/internal/receipt/service"
+	receiptworker "github.com/thec1oud/billing/internal/receipt/worker"
 	eventrepo "github.com/thec1oud/billing/internal/shared/eventstore/repository"
 	eventsvc "github.com/thec1oud/billing/internal/shared/eventstore/service"
 	"github.com/thec1oud/billing/internal/shared/money"
@@ -108,6 +109,17 @@ func run() error {
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	rabbitBroker, err := messaging.NewRabbitBroker(deps.Rabbit, messaging.WithDialer(func() (*amqp091.Connection, error) {
+		return storage.DialRabbitMQ(cfg)
+	}))
+	if err != nil {
+		return fmt.Errorf("messaging broker: %w", err)
+	}
+	if err := rabbitBroker.InitTopology(ctx); err != nil {
+		return fmt.Errorf("broker topology init: %w", err)
+	}
+	defer func() { _ = rabbitBroker.Close() }()
+
 	//  Wire the state machine engine's background workers.
 	smRegistry := registry.New()
 	smRepository := smRepo.NewPostgresRepository(deps.Pool)
@@ -120,6 +132,10 @@ func run() error {
 		engine.WithEventStore(eventSvc),
 		engine.WithScripting(scripting.NewPool(0, 0)),
 	)
+	publishWebhookAction := worker.NewPublishWebhookAction(rabbitBroker)
+	if err := smRegistry.RegisterAction(publishWebhookAction); err != nil {
+		return fmt.Errorf("register publish webhook action: %w", err)
+	}
 
 	// Register invoice state machine actions & publish definition spec
 	invoiceRepository := invoiceRepo.NewPostgresRepository(deps.Pool)
@@ -164,18 +180,6 @@ func run() error {
 	smScheduler.Start(sigCtx)
 	defer smScheduler.Stop()
 
-	// 8. Initialize Messaging Broker Topology
-	rabbitBroker, err := messaging.NewRabbitBroker(deps.Rabbit, messaging.WithDialer(func() (*amqp091.Connection, error) {
-		return storage.DialRabbitMQ(cfg)
-	}))
-	if err != nil {
-		return fmt.Errorf("messaging broker: %w", err)
-	}
-	if err := rabbitBroker.InitTopology(ctx); err != nil {
-		return fmt.Errorf("broker topology init: %w", err)
-	}
-	defer func() { _ = rabbitBroker.Close() }()
-
 	//  Initialize Payment Attempt Repository & Service
 	paymentAttemptRepo := attemptRepo.NewPostgresRepository(deps.Pool)
 	paymentAttemptSvc := attemptSvc.NewService(paymentAttemptRepo)
@@ -186,17 +190,10 @@ func run() error {
 		deps.Pool,
 		ppiRepo,
 		paymentAttemptSvc,
-		func(ctx context.Context, tx ppi.DBTX, actionName string, params json.RawMessage) error {
-			return smRepository.InsertOutboxRow(ctx, tx, uuid.New(), nil, nil, actionName, params)
-		},
+		worker.NewWebhookOutboxEnqueuer(paymentAttemptSvc, smRepository),
 	)
 	if cfg.EnableDevEndpoints {
 		ppiService.RegisterAdapter(fake.NewFakeAdapter())
-	}
-
-	publishWebhookAction := worker.NewPublishWebhookAction(rabbitBroker)
-	if err := smRegistry.RegisterAction(publishWebhookAction); err != nil {
-		return fmt.Errorf("register publish webhook action: %w", err)
 	}
 
 	// Initialize other domain services
@@ -214,6 +211,34 @@ func run() error {
 	subscriptionSvc := subscriptionsvc.New(subscriptionRepo, accountRepo, planRepo, tariffRepo, smEngine, eventSvc)
 
 	invoiceSvc := invoicesvc.NewService(deps.Pool, eventSvc, ppiService, invoiceRepository, smEngine)
+	invoiceSubscriber := invoicesub.NewInvoiceSubscriber(deps.Pool, invoiceSvc, paymentAttemptSvc)
+	if err := ppisub.RegisterModuleSubscriber(
+		sigCtx,
+		rabbitBroker,
+		"billing.invoice.payment-webhook",
+		[]string{"ppi.webhook.payment.succeeded"},
+		invoiceSubscriber.HandlePaymentWebhook,
+	); err != nil {
+		return fmt.Errorf("register invoice payment webhook consumer: %w", err)
+	}
+
+	if cfg.ReceiptWebhookURL == "" {
+		return fmt.Errorf("receipt worker: RECEIPT_WEBHOOK_URL is required")
+	}
+	receiptStorage, err := storage.NewObjectStorage(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("receipt worker storage: %w", err)
+	}
+	receiptConsumer := receiptworker.NewConsumer(
+		rabbitBroker,
+		invoiceRepository,
+		receiptservice.NewGeneratorService(),
+		receiptservice.NewDeliveryService(cfg),
+		receiptStorage,
+	)
+	if err := receiptConsumer.Start(sigCtx); err != nil {
+		return fmt.Errorf("start receipt consumer: %w", err)
+	}
 
 	// Configure & Start HTTP Server
 	srv := api.NewServer(cfg, api.Deps{
