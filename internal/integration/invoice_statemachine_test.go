@@ -13,6 +13,7 @@ import (
 	invoicerepo "github.com/thec1oud/billing/internal/invoice/repository"
 	invoiceservice "github.com/thec1oud/billing/internal/invoice/service"
 	"github.com/thec1oud/billing/internal/invoice/statemachine"
+	ppiworker "github.com/thec1oud/billing/internal/ppi/worker"
 	eventmodel "github.com/thec1oud/billing/internal/shared/eventstore/model"
 	eventrepo "github.com/thec1oud/billing/internal/shared/eventstore/repository"
 	eventservice "github.com/thec1oud/billing/internal/shared/eventstore/service"
@@ -38,6 +39,9 @@ func TestInvoiceStateMachine_E2E(t *testing.T) {
 	// 2. Initialize State Machine repositories, engine, and registry
 	smRegistry := sm_registry.New()
 	smRepository := sm_repo.NewPostgresRepository(cluster.DBPool)
+	if err := smRegistry.RegisterAction(ppiworker.NewPublishWebhookAction(nil)); err != nil {
+		t.Fatalf("failed to register publish webhook action: %v", err)
+	}
 
 	eventStore := eventrepo.NewPostgresEventStore(cluster.DBPool)
 	eventSvc := eventservice.NewService(eventStore)
