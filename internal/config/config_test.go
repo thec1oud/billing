@@ -36,6 +36,7 @@ func TestProductionRejectsDevEndpoints(t *testing.T) {
 }
 
 func TestLoadAuthConfigRequiresCompleteOIDCSettings(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
 	t.Setenv("AUTH_JWKS_URL", "https://identity.example/keys")
 	t.Setenv("AUTH_ISSUER", "https://identity.example/")
 	t.Setenv("AUTH_AUDIENCE", "billing-api")
@@ -56,5 +57,15 @@ func TestLoadAuthConfigRequiresCompleteOIDCSettings(t *testing.T) {
 	t.Setenv("AUTH_JWKS_URL", "http://identity.example/keys")
 	if _, _, _, err := loadAuthConfig(); err == nil {
 		t.Fatal("expected non-loopback HTTP JWKS URL to be rejected")
+	}
+
+	t.Setenv("AUTH_JWKS_URL", "http://mock-idp:8080/default/jwks")
+	if _, _, _, err := loadAuthConfig(); err != nil {
+		t.Fatalf("local development mock IdP should be allowed: %v", err)
+	}
+
+	t.Setenv("APP_ENV", "production")
+	if _, _, _, err := loadAuthConfig(); err == nil {
+		t.Fatal("expected HTTP JWKS URL to be rejected in production")
 	}
 }

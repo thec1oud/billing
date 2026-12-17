@@ -13,6 +13,7 @@ import (
 	"github.com/thec1oud/billing/internal/account/model"
 	"github.com/thec1oud/billing/internal/account/repository"
 	"github.com/thec1oud/billing/internal/account/statemachine"
+	"github.com/thec1oud/billing/internal/authz"
 	"github.com/thec1oud/billing/internal/ppi/adapters"
 	eventmodel "github.com/thec1oud/billing/internal/shared/eventstore/model"
 	eventservice "github.com/thec1oud/billing/internal/shared/eventstore/service"
@@ -70,6 +71,9 @@ func (s *Service) Create(
 			"net terms must not be negative",
 		)
 	}
+	if actor.Type != eventmodel.ActorTypeUser || strings.TrimSpace(actor.ID) == "" {
+		return model.Account{}, errors.New("an authenticated user is required to create an account")
+	}
 
 	tx, err := s.repository.Pool().Begin(ctx)
 	if err != nil {
@@ -79,6 +83,9 @@ func (s *Service) Create(
 
 	result, err := s.repository.Create(ctx, tx, in)
 	if err != nil {
+		return model.Account{}, err
+	}
+	if err := s.repository.CreateMembership(ctx, tx, result.AccountID, actor.ID, string(authz.RoleOwner)); err != nil {
 		return model.Account{}, err
 	}
 

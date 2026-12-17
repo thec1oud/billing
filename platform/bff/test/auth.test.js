@@ -5,6 +5,27 @@ import http from 'node:http';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { createAuthMiddleware } from '../src/shared/middleware/auth.js';
 
+test('HTTP JWKS is limited to loopback and the development mock IdP', () => {
+  const authOptions = {
+    jwksUrl: 'http://mock-idp:8080/default/jwks',
+    issuer: 'http://localhost:8081/default',
+    audience: 'billing-api',
+  };
+  assert.throws(() => createAuthMiddleware(authOptions), /must use HTTPS/);
+  assert.doesNotThrow(() =>
+    createAuthMiddleware({ ...authOptions, allowDevelopmentMockIdp: true })
+  );
+  assert.throws(
+    () =>
+      createAuthMiddleware({
+        ...authOptions,
+        jwksUrl: 'http://remote-idp:8080/jwks',
+        allowDevelopmentMockIdp: true,
+      }),
+    /must use HTTPS/
+  );
+});
+
 test('OIDC middleware accepts valid JWTs and rejects missing, expired, or wrong-audience tokens', async () => {
   const { privateKey, publicKey } = await generateKeyPair('RS256');
   const jwk = await exportJWK(publicKey);

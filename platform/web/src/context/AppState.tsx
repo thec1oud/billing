@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useState } from 'react';
 import type { ReactNode } from 'react';
+import { clearAccessToken, getAccessToken, saveAccessToken } from '../auth/session';
 
 export interface PendingWebhook {
   internal_tx_id: string;
@@ -14,11 +15,13 @@ export interface SavedAccount {
 }
 
 interface AppState {
+  accessToken: string | null;
   accountId: number | null;
   subscriptionId: number | null;
   invoiceId: number | null;
   pendingWebhooks: PendingWebhook[];
   savedAccounts: SavedAccount[];
+  setAccessToken: (token: string | null) => void;
   setAccountId: (id: number | null) => void;
   setSubscriptionId: (id: number | null) => void;
   setInvoiceId: (id: number | null) => void;
@@ -31,6 +34,7 @@ interface AppState {
 const AppStateContext = createContext<AppState | undefined>(undefined);
 
 export const AppStateProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const [accessToken, setAccessTokenState] = useState<string | null>(() => getAccessToken());
   const [accountId, setAccountIdState] = useState<number | null>(() => {
     const saved = localStorage.getItem('activeAccountId');
     return saved ? parseInt(saved, 10) : null;
@@ -44,6 +48,15 @@ export const AppStateProvider: React.FC<{ children: ReactNode }> = ({ children }
   const [subscriptionId, setSubscriptionId] = useState<number | null>(null);
   const [invoiceId, setInvoiceId] = useState<number | null>(null);
   const [pendingWebhooks, setPendingWebhooks] = useState<PendingWebhook[]>([]);
+
+  const setAccessToken = useCallback((token: string | null) => {
+    setAccessTokenState(token);
+    if (token) {
+      saveAccessToken(token);
+    } else {
+      clearAccessToken();
+    }
+  }, []);
 
   const setAccountId = (id: number | null) => {
     setAccountIdState(id);
@@ -65,6 +78,7 @@ export const AppStateProvider: React.FC<{ children: ReactNode }> = ({ children }
   };
 
   const logout = () => {
+    setAccessToken(null);
     setAccountId(null);
     setSubscriptionId(null);
     setInvoiceId(null);
@@ -82,6 +96,8 @@ export const AppStateProvider: React.FC<{ children: ReactNode }> = ({ children }
   return (
     <AppStateContext.Provider
       value={{
+        accessToken,
+        setAccessToken,
         accountId,
         setAccountId,
         subscriptionId,

@@ -220,10 +220,19 @@ func loadAuthConfig() (string, string, string, error) {
 	}
 	parsed, err := url.ParseRequestURI(jwksURL)
 	if err != nil || parsed.Host == "" ||
-		(parsed.Scheme != "https" && !(parsed.Scheme == "http" && isLoopbackHost(parsed.Hostname()))) {
-		return "", "", "", fmt.Errorf("AUTH_JWKS_URL must use HTTPS (HTTP is allowed only for localhost)")
+		(parsed.Scheme != "https" && !(parsed.Scheme == "http" && isAllowedDevelopmentJWKSHost(parsed))) {
+		return "", "", "", fmt.Errorf("AUTH_JWKS_URL must use HTTPS (HTTP is allowed only for localhost or the local development mock IdP)")
 	}
 	return jwksURL, issuer, audience, nil
+}
+
+func isAllowedDevelopmentJWKSHost(parsed *url.URL) bool {
+	if isLoopbackHost(parsed.Hostname()) {
+		return true
+	}
+	return strings.EqualFold(os.Getenv("APP_ENV"), "development") &&
+		strings.EqualFold(parsed.Hostname(), "mock-idp") &&
+		(parsed.Port() == "" || parsed.Port() == "8080")
 }
 
 func isLoopbackHost(host string) bool {

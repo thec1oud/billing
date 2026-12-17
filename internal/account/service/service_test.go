@@ -43,3 +43,17 @@ func TestCreateRejectsInvalidBillingConfigurationBeforeRepositoryAccess(t *testi
 		})
 	}
 }
+
+func TestCreateRequiresAuthenticatedOwner(t *testing.T) {
+	t.Parallel()
+
+	svc := New(nil)
+	_, err := svc.Create(
+		context.Background(),
+		eventmodel.Actor{Type: eventmodel.ActorTypeSystem, ID: "system"},
+		model.CreateInput{Currency: "USD", Timezone: "UTC"},
+	)
+	if err == nil || !strings.Contains(err.Error(), "authenticated user") {
+		t.Fatalf("Create error = %v, want authenticated-user error", err)
+	}
+}

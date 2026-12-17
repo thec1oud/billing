@@ -1,14 +1,28 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 
-export function createAuthMiddleware({ jwksUrl, issuer, audience }) {
+export function createAuthMiddleware({
+  jwksUrl,
+  issuer,
+  audience,
+  allowDevelopmentMockIdp = false,
+}) {
   if (!jwksUrl || !issuer || !audience) {
     throw new Error('AUTH_JWKS_URL, AUTH_ISSUER, and AUTH_AUDIENCE are required');
   }
 
   const parsedJwksUrl = new URL(jwksUrl);
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(parsedJwksUrl.hostname);
-  if (parsedJwksUrl.protocol !== 'https:' && !(parsedJwksUrl.protocol === 'http:' && loopback)) {
-    throw new Error('AUTH_JWKS_URL must use HTTPS (HTTP is allowed only for localhost)');
+  const developmentMockIdp =
+    allowDevelopmentMockIdp &&
+    parsedJwksUrl.hostname === 'mock-idp' &&
+    (parsedJwksUrl.port === '' || parsedJwksUrl.port === '8080');
+  if (
+    parsedJwksUrl.protocol !== 'https:' &&
+    !(parsedJwksUrl.protocol === 'http:' && (loopback || developmentMockIdp))
+  ) {
+    throw new Error(
+      'AUTH_JWKS_URL must use HTTPS (HTTP is allowed only for localhost or the local development mock IdP)'
+    );
   }
   const jwks = createRemoteJWKSet(parsedJwksUrl);
   return async function authenticate(req, res, next) {

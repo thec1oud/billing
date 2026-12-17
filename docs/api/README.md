@@ -8,11 +8,9 @@ The Gebeta Billing system exposes two distinct API tiers:
 
 ## 1. Authentication & Security Status
 
-All business API routes on both the BFF and the Go service require an externally issued OIDC access token in the `Authorization: Bearer <token>` header. Both services verify the JWT signature against the configured JWKS URL and validate its issuer, audience, expiry, and subject. Configure `AUTH_JWKS_URL`, `AUTH_ISSUER`, and `AUTH_AUDIENCE` in both services. The same access token is forwarded by the BFF to Go, so direct access to the Go service is also authenticated.
+All business API routes on both the BFF and the Go service require an OIDC access token in the `Authorization: Bearer <token>` header. Both services verify the JWT signature against the configured JWKS URL and validate its issuer, audience, expiry, and subject. Configure `AUTH_JWKS_URL`, `AUTH_ISSUER`, and `AUTH_AUDIENCE` in both services. The web app signs in with Authorization Code and PKCE, then forwards its access token through the BFF to Go. The Go service fetches JWKS on first token verification; if the IdP is unavailable, authentication fails closed and later requests retry without preventing service startup.
 
-The event-log actor for HTTP actions is derived from the verified token's `sub` claim. Client-provided `X-Actor-Type` and `X-Actor-ID` headers are ignored. Health checks (`/health`, `/api/health`, `/api/ready`) remain public for deployment probes.
-
-Authentication confirms the caller's identity; account/tenant-level authorization policies are not yet implemented. Every identity accepted by the configured issuer can reach the same business routes.
+The event-log actor for HTTP actions is derived from the verified token's `sub` claim. Client-provided `X-Actor-Type` and `X-Actor-ID` headers are ignored. Account, invoice, and subscription access is scoped by `account_memberships` using the verified subject. Creating an account grants its creator the `owner` role; existing accounts remain inaccessible until an operator provisions membership. `owner` and `admin` can manage accounts, `billing` can perform billing writes, and `viewer` is read-only. Cross-account and unassigned resources return `404`. See the [membership provisioning notes](platform-bff.md#account-membership-authorization). Health checks (`/health`, `/api/health`, `/api/ready`) remain public for deployment probes.
 
 Provider webhook routes are exempt from bearer authentication because payment providers call them directly; each adapter must verify the provider's signature over the exact raw request body before accepting the event. The fake provider is development-only and requires an HMAC signature; see the [webhook contract](webhooks.md).
 

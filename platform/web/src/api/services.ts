@@ -59,6 +59,7 @@ import type {
   FakeWebhookPayload,
   APIErrorResponse,
 } from "./types";
+import { getAccessToken } from "../auth/session";
 
 const API_BASE_URL = "/api/v1";
 
@@ -75,12 +76,16 @@ export class APIError extends Error {
 }
 
 async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
+  const headers = new Headers(options?.headers);
+  headers.set("Content-Type", "application/json");
+  const accessToken = getAccessToken();
+  if (accessToken) {
+    headers.set("Authorization", `Bearer ${accessToken}`);
+  }
+
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
     ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...options?.headers,
-    },
+    headers,
   });
 
   if (!response.ok) {

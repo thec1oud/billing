@@ -9,6 +9,7 @@ import (
 
 	accountHandlers "github.com/thec1oud/billing/internal/account/handler"
 	"github.com/thec1oud/billing/internal/auth"
+	"github.com/thec1oud/billing/internal/authz"
 	"github.com/thec1oud/billing/internal/config"
 	"github.com/thec1oud/billing/internal/infra/logger"
 	invoiceHandlers "github.com/thec1oud/billing/internal/invoice/handler"
@@ -27,6 +28,7 @@ type Server struct {
 // NewServer wires all module route handlers onto the mux and configures the HTTP server.
 func NewServer(cfg *config.Config, deps Deps) *Server {
 	mux := http.NewServeMux()
+	accountAccess := authz.New(deps.Pool)
 
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -37,12 +39,12 @@ func NewServer(cfg *config.Config, deps Deps) *Server {
 	if deps.AccountService != nil {
 		accountHandler := accountHandlers.NewAccountHandler(deps.AccountService)
 		mux.HandleFunc("POST /api/v1/accounts", accountHandler.HandleCreate)
-		mux.HandleFunc("GET /api/v1/accounts/{accountID}", accountHandler.HandleGet)
-		mux.HandleFunc("POST /api/v1/accounts/{accountID}/activate", accountHandler.HandleActivate)
-		mux.HandleFunc("POST /api/v1/accounts/{accountID}/suspend", accountHandler.HandleSuspend)
-		mux.HandleFunc("POST /api/v1/accounts/{accountID}/reactivate", accountHandler.HandleReactivate)
-		mux.HandleFunc("POST /api/v1/accounts/{accountID}/close", accountHandler.HandleClose)
-		mux.HandleFunc("POST /api/v1/accounts/{accountID}/payment-methods", accountHandler.HandleAddPaymentMethod)
+		mux.Handle("GET /api/v1/accounts/{accountID}", accountAccess.AccountPath(accountHandler.HandleGet, "accountID", authz.Read))
+		mux.Handle("POST /api/v1/accounts/{accountID}/activate", accountAccess.AccountPath(accountHandler.HandleActivate, "accountID", authz.Manage))
+		mux.Handle("POST /api/v1/accounts/{accountID}/suspend", accountAccess.AccountPath(accountHandler.HandleSuspend, "accountID", authz.Manage))
+		mux.Handle("POST /api/v1/accounts/{accountID}/reactivate", accountAccess.AccountPath(accountHandler.HandleReactivate, "accountID", authz.Manage))
+		mux.Handle("POST /api/v1/accounts/{accountID}/close", accountAccess.AccountPath(accountHandler.HandleClose, "accountID", authz.Manage))
+		mux.Handle("POST /api/v1/accounts/{accountID}/payment-methods", accountAccess.AccountPath(accountHandler.HandleAddPaymentMethod, "accountID", authz.Write))
 	}
 
 	if deps.TariffService != nil && deps.Pool != nil {
@@ -64,27 +66,27 @@ func NewServer(cfg *config.Config, deps Deps) *Server {
 	if deps.InvoiceService != nil {
 		invoiceHandler := invoiceHandlers.NewInvoiceHandler(deps.InvoiceService, deps.PPIService, deps.PurchasableItemService)
 		if cfg.EnableDevEndpoints && deps.PurchasableItemService != nil {
-			mux.HandleFunc("POST /api/v1/dev/invoices/generate", invoiceHandler.HandleGenerateDevInvoice)
+			mux.Handle("POST /api/v1/dev/invoices/generate", accountAccess.AccountBody(invoiceHandler.HandleGenerateDevInvoice, authz.Write))
 		}
 		if deps.PPIService != nil {
-			mux.HandleFunc("POST /api/v1/invoices/{invoiceID}/pay", invoiceHandler.HandlePayInvoice)
+			mux.Handle("POST /api/v1/invoices/{invoiceID}/pay", accountAccess.InvoicePath(invoiceHandler.HandlePayInvoice, "invoiceID", authz.Write))
 		}
-		mux.HandleFunc("GET /api/v1/invoices/{invoiceID}", invoiceHandler.HandleGetInvoice)
-		mux.HandleFunc("GET /api/v1/accounts/{id}/invoices", invoiceHandler.HandleListInvoices)
+		mux.Handle("GET /api/v1/invoices/{invoiceID}", accountAccess.InvoicePath(invoiceHandler.HandleGetInvoice, "invoiceID", authz.Read))
+		mux.Handle("GET /api/v1/accounts/{id}/invoices", accountAccess.AccountPath(invoiceHandler.HandleListInvoices, "id", authz.Read))
 	}
 
 	// Subscription routes
 	if deps.SubscriptionService != nil {
 		subscriptionHandler := subscriptionHandlers.NewSubscriptionHandler(deps.SubscriptionService)
-		mux.HandleFunc("POST /api/v1/subscriptions", subscriptionHandler.HandleCreateSubscription)
-		mux.HandleFunc("GET /api/v1/subscriptions/{subscriptionID}", subscriptionHandler.HandleGetSubscription)
-		mux.HandleFunc("GET /api/v1/accounts/{id}/subscriptions", subscriptionHandler.HandleListAccountSubscriptions)
+		mux.Handle("POST /api/v1/subscriptions", accountAccess.AccountBody(subscriptionHandler.HandleCreateSubscription, authz.Write))
+		mux.Handle("GET /api/v1/subscriptions/{subscriptionID}", accountAccess.SubscriptionPath(subscriptionHandler.HandleGetSubscription, "subscriptionID", authz.Read))
+		mux.Handle("GET /api/v1/accounts/{id}/subscriptions", accountAccess.AccountPath(subscriptionHandler.HandleListAccountSubscriptions, "id", authz.Read))
 	}
 
 	// PPI routes
 	if deps.PPIService != nil {
 		ppiHandler := ppiHandlers.NewPPIHandler(deps.PPIService)
-		mux.HandleFunc("POST /api/v1/payments/charge", ppiHandler.HandleAttemptPayment)
+		mux.Handle("POST /api/v1/payments/charge", accountAccess.InvoiceBody(ppiHandler.HandleAttemptPayment, authz.Write))
 		mux.HandleFunc("POST /api/v1/webhooks/{provider}", ppiHandler.HandleWebhook)
 	}
 

@@ -19,6 +19,7 @@ type Querier interface {
 	ClaimScheduledTransitions(ctx context.Context, arg ClaimScheduledTransitionsParams) ([]SmScheduledTransition, error)
 	ClearDefaultPaymentMethod(ctx context.Context, accountID int64) error
 	CreateAccount(ctx context.Context, arg CreateAccountParams) (CreateAccountRow, error)
+	CreateAccountMembership(ctx context.Context, arg CreateAccountMembershipParams) error
 	CreateInstance(ctx context.Context, arg CreateInstanceParams) (CreateInstanceRow, error)
 	CreateInvoice(ctx context.Context, arg CreateInvoiceParams) (int64, error)
 	CreateInvoiceLineItem(ctx context.Context, arg CreateInvoiceLineItemParams) error
@@ -34,6 +35,7 @@ type Querier interface {
 	FinalizeInvoice(ctx context.Context, arg FinalizeInvoiceParams) (pgtype.Text, error)
 	FinalizeTransitionHistory(ctx context.Context, arg FinalizeTransitionHistoryParams) error
 	GetAccount(ctx context.Context, accountID int64) (GetAccountRow, error)
+	GetAccountMembershipRole(ctx context.Context, arg GetAccountMembershipRoleParams) (string, error)
 	GetActiveDefinition(ctx context.Context, machineType string) (GetActiveDefinitionRow, error)
 	GetDefinitionByID(ctx context.Context, definitionID uuid.UUID) (GetDefinitionByIDRow, error)
 	GetDefinitionByMachineTypeVersion(ctx context.Context, arg GetDefinitionByMachineTypeVersionParams) (GetDefinitionByMachineTypeVersionRow, error)
@@ -41,6 +43,7 @@ type Querier interface {
 	GetInstanceBySubject(ctx context.Context, arg GetInstanceBySubjectParams) (SmInstance, error)
 	GetInstanceForUpdate(ctx context.Context, instanceID uuid.UUID) (SmInstance, error)
 	GetInvoice(ctx context.Context, invoiceID int64) (GetInvoiceRow, error)
+	GetInvoiceAccountID(ctx context.Context, invoiceID int64) (int64, error)
 	GetLatestPlanVersion(ctx context.Context, planCode string) (int32, error)
 	GetLatestTariffVersion(ctx context.Context, tariffCode string) (int32, error)
 	GetPPIWebhookByID(ctx context.Context, webhookID string) (PpiWebhook, error)
@@ -58,6 +61,7 @@ type Querier interface {
 	GetPurchasableItemByPlanID(ctx context.Context, planID pgtype.Int8) (PurchasableItem, error)
 	GetStalePendingAttempts(ctx context.Context, arg GetStalePendingAttemptsParams) ([]PaymentAttempt, error)
 	GetSubscription(ctx context.Context, subscriptionID int64) (GetSubscriptionRow, error)
+	GetSubscriptionAccountID(ctx context.Context, subscriptionID int64) (int64, error)
 	GetTariffByCodeAndVersion(ctx context.Context, arg GetTariffByCodeAndVersionParams) (GetTariffByCodeAndVersionRow, error)
 	GetTariffByID(ctx context.Context, tariffID int64) (GetTariffByIDRow, error)
 	InsertActionBinding(ctx context.Context, arg InsertActionBindingParams) (uuid.UUID, error)

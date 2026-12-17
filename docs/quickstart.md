@@ -6,6 +6,8 @@ This guide will walk you through the core "Happy Path" of the Gebeta Billing sys
 > All examples assume your Gebeta Billing instance is running locally on `http://localhost:8080`.
 >
 > Business API requests require an OIDC access token issued for the configured billing API audience. Set `ACCESS_TOKEN` to a valid token from your identity provider, then include `-H "Authorization: Bearer $ACCESS_TOKEN"` on each request below.
+>
+> When using the local Compose stack, sign in through the web app at `http://localhost:8081` (or the configured `WEB_PORT`); it obtains and sends the token using Authorization Code with PKCE.
 
 ---
 
