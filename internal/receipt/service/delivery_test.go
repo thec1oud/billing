@@ -65,15 +65,15 @@ func TestDeliveryService_Deliver_Success(t *testing.T) {
 	}
 }
 
-func TestDeliveryService_Deliver_NoURLConfigured(t *testing.T) {
+func TestDeliveryService_Deliver_SkipsWhenNoURLConfigured(t *testing.T) {
 	cfg := &config.Config{
 		ReceiptWebhookURL: "",
 	}
 	svc := NewDeliveryService(cfg)
 
 	err := svc.Deliver(context.Background(), model.ReceiptPayload{})
-	if err == nil {
-		t.Error("expected error due to missing webhook URL, got nil")
+	if err != nil {
+		t.Errorf("expected delivery to be skipped without error, got: %v", err)
 	}
 }
 

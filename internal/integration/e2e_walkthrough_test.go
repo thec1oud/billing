@@ -164,7 +164,7 @@ func TestE2E_BillingWalkthrough(t *testing.T) {
 		cluster.DBPool,
 		ppiRepo,
 		paymentAttemptSvc,
-		ppiworker.NewWebhookOutboxEnqueuer(paymentAttemptSvc, smRepository),
+		ppiworker.NewWebhookOutboxEnqueuer(smRepository),
 	)
 	ppiService.RegisterAdapter(fake.NewFakeAdapter())
 
@@ -368,18 +368,21 @@ func TestE2E_BillingWalkthrough(t *testing.T) {
 	// Phase 5: Verification
 
 	// Wait for RabbitMQ delivery, Invoice Subscriber handling, and State Machine processing
-	var finalStatus invoicemodel.Status
+	var paidInvoice invoicemodel.Invoice
 	for i := 0; i < 20; i++ { // Poll for up to 2 seconds
 		time.Sleep(100 * time.Millisecond)
 		inv, _ := invoiceRepository.Get(ctx, draftInv.InvoiceID)
 		if inv.Status == invoicemodel.StatusPaid {
-			finalStatus = inv.Status
+			paidInvoice = inv
 			break
 		}
 	}
 
-	if finalStatus != invoicemodel.StatusPaid {
+	if paidInvoice.Status != invoicemodel.StatusPaid {
 		t.Fatalf("invoice failed to reach PAID status after webhook processing")
+	}
+	if paidInvoice.AmountDue.AmountMinor != 0 {
+		t.Errorf("expected paid invoice amount due to be 0, got %d", paidInvoice.AmountDue.AmountMinor)
 	}
 
 	e2eLog.Info("E2E Billing Walkthrough Complete! Invoice is PAID.")

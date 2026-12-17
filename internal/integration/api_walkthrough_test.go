@@ -161,7 +161,7 @@ func TestAPI_E2E_Walkthrough(t *testing.T) {
 		cluster.DBPool,
 		ppiRepo,
 		paymentAttemptSvc,
-		ppiworker.NewWebhookOutboxEnqueuer(paymentAttemptSvc, smRepository),
+		ppiworker.NewWebhookOutboxEnqueuer(smRepository),
 	)
 	ppiService.RegisterAdapter(fake.NewFakeAdapter())
 
@@ -414,4 +414,6 @@ func TestAPI_E2E_Walkthrough(t *testing.T) {
 	paidInvoice, err := invoiceRepository.Get(ctx, draftInv.InvoiceID)
 	require.NoError(t, err)
 	require.Equal(t, invoicemodel.StatusPaid, paidInvoice.Status, "invoice should reach PAID status after webhook processing")
+	require.Zero(t, paidInvoice.AmountDue.AmountMinor, "fully paid invoice should have no amount due")
+	require.Equal(t, paidInvoice.Total.AmountMinor, paidInvoice.AmountPaid.AmountMinor)
 }

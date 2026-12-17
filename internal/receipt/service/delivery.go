@@ -34,9 +34,8 @@ func NewDeliveryService(cfg *config.Config) DeliveryService {
 
 func (s *webhookDeliveryService) Deliver(ctx context.Context, payload model.ReceiptPayload) error {
 	if s.cfg.ReceiptWebhookURL == "" {
-		// If no URL is configured, we can either return an error or just log it.
-		// For a standalone client, this should be mandatory.
-		return fmt.Errorf("receipt webhook URL is not configured")
+		s.log.Warn("Receipt webhook delivery is disabled; receipt was uploaded but not delivered")
+		return nil
 	}
 
 	body, err := json.Marshal(payload)

@@ -179,7 +179,7 @@ func run() error {
 		deps.Pool,
 		ppiRepo,
 		paymentAttemptSvc,
-		worker.NewWebhookOutboxEnqueuer(paymentAttemptSvc, smRepository),
+		worker.NewWebhookOutboxEnqueuer(smRepository),
 	)
 	if cfg.EnableDevEndpoints {
 		ppiService.RegisterAdapter(fake.NewFakeAdapter())
@@ -212,7 +212,7 @@ func run() error {
 	}
 
 	if cfg.ReceiptWebhookURL == "" {
-		return fmt.Errorf("receipt worker: RECEIPT_WEBHOOK_URL is required")
+		logger.ForComponent("main").Warn("receipt webhook delivery is disabled; set RECEIPT_WEBHOOK_URL to enable it")
 	}
 	receiptStorage, err := storage.NewObjectStorage(ctx, cfg)
 	if err != nil {
