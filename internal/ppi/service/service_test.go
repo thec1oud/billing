@@ -528,3 +528,38 @@ func TestLookupCharge(t *testing.T) {
 		t.Fatalf("expected ErrIdempotencyKeyMismatch, got found=%v err=%v", foundMismatch, err)
 	}
 }
+
+func TestChargePaymentMethod_PendingReplayPreservesCheckoutURL(t *testing.T) {
+	db := &mockDB{}
+	paymentRepo := newMockPaymentRepo()
+	attemptService := attemptsrv.NewService(paymentRepo)
+	svc := service.NewService(db, nil, attemptService, nil)
+	svc.RegisterAdapter(&mockProvider{code: "mock_pay"})
+
+	amt, _ := money.New(5000, "USD")
+	expectedURL := "https://checkout.example.com/pay/ref_pending_1"
+	rawResp, _ := json.Marshal(map[string]string{
+		"status":       "PENDING",
+		"checkout_url": expectedURL,
+	})
+	paymentRepo.attemptsByTxID["tx_pending_checkout"] = attemptmodel.PaymentAttempt{
+		AttemptID:    8,
+		InvoiceID:    301,
+		ProviderCode: "mock_pay",
+		InternalTxID: "tx_pending_checkout",
+		Status:       attemptmodel.StatusPending,
+		Amount:       amt,
+		RawResponse:  rawResp,
+	}
+
+	res, err := svc.ChargePaymentMethod(context.Background(), "mock_pay", 301, amt, "tx_pending_checkout")
+	if err != nil {
+		t.Fatalf("expected nil error on pending replay, got %v", err)
+	}
+	if res.Status != ppi.ChargeStatusPending {
+		t.Fatalf("expected status PENDING, got %s", res.Status)
+	}
+	if res.CheckoutURL != expectedURL {
+		t.Fatalf("expected CheckoutURL %q, got %q", expectedURL, res.CheckoutURL)
+	}
+}

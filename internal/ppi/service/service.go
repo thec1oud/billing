@@ -210,6 +210,9 @@ func (s *Service) LookupCharge(
 		}
 		return ppi.ChargeResult{}, false, fmt.Errorf("lookup charge by idempotency key: %w", err)
 	}
+	// LookupCharge is called for API replays after the invoice has already left OPEN
+	// (e.g. paid), so the original attempt's amount is used as the expected amount
+	// while still enforcing invoiceID and providerCode binding.
 	if err := attemptsrv.ValidateAttemptMatches(attempt, invoiceID, providerCode, attempt.Amount); err != nil {
 		return ppi.ChargeResult{}, false, err
 	}
@@ -235,10 +238,21 @@ func chargeResultFromAttempt(attempt attemptmodel.PaymentAttempt) ppi.ChargeResu
 		provRef = *attempt.ProviderTxID
 	}
 
+	var checkoutURL string
+	if len(attempt.RawResponse) > 0 {
+		var raw struct {
+			CheckoutURL string `json:"checkout_url"`
+		}
+		if err := json.Unmarshal(attempt.RawResponse, &raw); err == nil {
+			checkoutURL = raw.CheckoutURL
+		}
+	}
+
 	return ppi.ChargeResult{
 		Status:            ppi.ChargeStatus(attempt.Status),
 		IdempotencyKey:    attempt.InternalTxID,
 		ProviderReference: provRef,
+		CheckoutURL:       checkoutURL,
 		RawResponse:       attempt.RawResponse,
 	}
 }
