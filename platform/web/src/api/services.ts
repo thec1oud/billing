@@ -59,7 +59,7 @@ import type {
   FakeWebhookPayload,
   APIErrorResponse,
 } from "./types";
-import { getAccessToken } from "../auth/session";
+import { ACCESS_TOKEN_REJECTED_EVENT, getAccessToken } from "../auth/session";
 
 const API_BASE_URL = "/api/v1";
 
@@ -89,6 +89,10 @@ async function request<T>(endpoint: string, options?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
+    if (response.status === 401) {
+      window.dispatchEvent(new Event(ACCESS_TOKEN_REJECTED_EVENT));
+    }
+
     let errorData: APIErrorResponse;
     try {
       const payload = await response.json();

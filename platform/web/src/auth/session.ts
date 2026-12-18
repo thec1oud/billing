@@ -1,4 +1,5 @@
 const ACCESS_TOKEN_KEY = 'billingAccessToken';
+export const ACCESS_TOKEN_REJECTED_EVENT = 'billing:access-token-rejected';
 
 export function getAccessToken(): string | null {
   return sessionStorage.getItem(ACCESS_TOKEN_KEY);

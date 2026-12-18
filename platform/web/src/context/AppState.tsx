@@ -1,6 +1,11 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { clearAccessToken, getAccessToken, saveAccessToken } from '../auth/session';
+import {
+  ACCESS_TOKEN_REJECTED_EVENT,
+  clearAccessToken,
+  getAccessToken,
+  saveAccessToken,
+} from '../auth/session';
 
 export interface PendingWebhook {
   internal_tx_id: string;
@@ -16,6 +21,7 @@ export interface SavedAccount {
 
 interface AppState {
   accessToken: string | null;
+  authError: string | null;
   accountId: number | null;
   subscriptionId: number | null;
   invoiceId: number | null;
@@ -35,6 +41,7 @@ const AppStateContext = createContext<AppState | undefined>(undefined);
 
 export const AppStateProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [accessToken, setAccessTokenState] = useState<string | null>(() => getAccessToken());
+  const [authError, setAuthError] = useState<string | null>(null);
   const [accountId, setAccountIdState] = useState<number | null>(() => {
     const saved = localStorage.getItem('activeAccountId');
     return saved ? parseInt(saved, 10) : null;
@@ -53,19 +60,20 @@ export const AppStateProvider: React.FC<{ children: ReactNode }> = ({ children }
     setAccessTokenState(token);
     if (token) {
       saveAccessToken(token);
+      setAuthError(null);
     } else {
       clearAccessToken();
     }
   }, []);
 
-  const setAccountId = (id: number | null) => {
+  const setAccountId = useCallback((id: number | null) => {
     setAccountIdState(id);
     if (id !== null) {
       localStorage.setItem('activeAccountId', id.toString());
     } else {
       localStorage.removeItem('activeAccountId');
     }
-  };
+  }, []);
 
   const addSavedAccount = (account: SavedAccount) => {
     setSavedAccountsState(prev => {
@@ -77,13 +85,23 @@ export const AppStateProvider: React.FC<{ children: ReactNode }> = ({ children }
     });
   };
 
-  const logout = () => {
+  const logout = useCallback(() => {
     setAccessToken(null);
     setAccountId(null);
     setSubscriptionId(null);
     setInvoiceId(null);
     setPendingWebhooks([]);
-  };
+    setAuthError(null);
+  }, [setAccessToken, setAccountId]);
+
+  useEffect(() => {
+    const handleRejectedAccessToken = () => {
+      logout();
+      setAuthError('Your session is no longer valid. Please sign in again.');
+    };
+    window.addEventListener(ACCESS_TOKEN_REJECTED_EVENT, handleRejectedAccessToken);
+    return () => window.removeEventListener(ACCESS_TOKEN_REJECTED_EVENT, handleRejectedAccessToken);
+  }, [logout]);
 
   const addPendingWebhook = (webhook: PendingWebhook) => {
     setPendingWebhooks((prev) => [...prev, webhook]);
@@ -97,6 +115,7 @@ export const AppStateProvider: React.FC<{ children: ReactNode }> = ({ children }
     <AppStateContext.Provider
       value={{
         accessToken,
+        authError,
         setAccessToken,
         accountId,
         setAccountId,

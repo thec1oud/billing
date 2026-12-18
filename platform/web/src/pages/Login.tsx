@@ -6,7 +6,7 @@ import { beginLogin } from '../auth/oidc';
 import type { CreateAccountInput } from '../api/types';
 
 export const Login: React.FC = () => {
-  const { accessToken, savedAccounts, setAccountId, addSavedAccount } = useAppState();
+  const { accessToken, authError, savedAccounts, setAccountId, addSavedAccount } = useAppState();
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(false);
@@ -83,6 +83,7 @@ export const Login: React.FC = () => {
           </div>
         </div>
         
+        {authError && <div className="alert-error">{authError}</div>}
         {error && <div className="alert-error">{error}</div>}
 
         {!accessToken ? (

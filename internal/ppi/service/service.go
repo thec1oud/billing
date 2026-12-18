@@ -22,7 +22,13 @@ var (
 	ErrProviderAdapterFailed = errors.New("provider adapter failed")
 )
 
-type OutboxEnqueuerFunc func(ctx context.Context, tx ppi.DBTX, actionName string, params json.RawMessage) error
+type OutboxEnqueuerFunc func(
+	ctx context.Context,
+	tx ppi.DBTX,
+	payload ppi.ProviderWebhookPayload,
+	actionName string,
+	params json.RawMessage,
+) error
 
 type Service struct {
 	db             ppi.DBTX
@@ -216,7 +222,7 @@ func (s *Service) ProcessWebhook(ctx context.Context, payload ppi.ProviderWebhoo
 			return false, fmt.Errorf("failed to marshal outbox payload: %w", err)
 		}
 
-		if err := s.outboxEnqueuer(ctx, tx, "PublishWebhook", params); err != nil {
+		if err := s.outboxEnqueuer(ctx, tx, payload, "PublishWebhook", params); err != nil {
 			return false, fmt.Errorf("failed to enqueue outbox row: %w", err)
 		}
 	}
