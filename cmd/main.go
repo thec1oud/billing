@@ -7,17 +7,18 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rabbitmq/amqp091-go"
 
 	accountrepo "github.com/thec1oud/billing/internal/account/repository"
 	accountsvc "github.com/thec1oud/billing/internal/account/service"
 	accountstatemachine "github.com/thec1oud/billing/internal/account/statemachine"
+	"github.com/thec1oud/billing/internal/auth"
 	"github.com/thec1oud/billing/internal/config"
 	"github.com/thec1oud/billing/internal/database"
 	"github.com/thec1oud/billing/internal/infra"
@@ -41,11 +42,13 @@ import (
 	itemmodel "github.com/thec1oud/billing/internal/purchasable_item/model"
 	itemrepo "github.com/thec1oud/billing/internal/purchasable_item/repository"
 	itemservice "github.com/thec1oud/billing/internal/purchasable_item/service"
+	eventmodel "github.com/thec1oud/billing/internal/shared/eventstore/model"
 	eventrepo "github.com/thec1oud/billing/internal/shared/eventstore/repository"
 	eventsvc "github.com/thec1oud/billing/internal/shared/eventstore/service"
 	"github.com/thec1oud/billing/internal/shared/money"
 	"github.com/thec1oud/billing/internal/shared/statemachine/engine"
 	"github.com/thec1oud/billing/internal/shared/statemachine/loader"
+	smModel "github.com/thec1oud/billing/internal/shared/statemachine/model"
 	"github.com/thec1oud/billing/internal/shared/statemachine/outbox"
 	"github.com/thec1oud/billing/internal/shared/statemachine/registry"
 	smRepo "github.com/thec1oud/billing/internal/shared/statemachine/repository"
@@ -71,6 +74,12 @@ func run() error {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
+	}
+	authCtx, stopAuth := context.WithCancel(ctx)
+	defer stopAuth()
+	authenticator, err := auth.NewOIDCVerifier(authCtx, cfg.AuthJWKSURL, cfg.AuthIssuer, cfg.AuthAudience)
+	if err != nil {
+		return fmt.Errorf("authentication: %w", err)
 	}
 	logClosers, err := logger.InitGlobalLogger(cfg)
 	if err != nil {
@@ -186,12 +195,32 @@ func run() error {
 		deps.Pool,
 		ppiRepo,
 		paymentAttemptSvc,
-		func(ctx context.Context, tx ppi.DBTX, actionName string, params json.RawMessage) error {
-			return smRepository.InsertOutboxRow(ctx, tx, uuid.New(), nil, nil, actionName, params)
+		func(
+			ctx context.Context,
+			tx ppi.DBTX,
+			payload ppi.ProviderWebhookPayload,
+			actionName string,
+			params json.RawMessage,
+		) error {
+			attempt, err := paymentAttemptSvc.GetAttemptByInternalTxID(ctx, tx, payload.InternalTxID)
+			if err != nil {
+				return fmt.Errorf("get payment attempt for webhook outbox: %w", err)
+			}
+			instance, err := smRepository.GetInstanceBySubject(
+				ctx,
+				tx,
+				string(eventmodel.AggregateInvoice),
+				strconv.FormatInt(attempt.InvoiceID, 10),
+				smModel.MachineType(statemachine.InvoiceMachineType),
+			)
+			if err != nil {
+				return fmt.Errorf("get invoice state machine instance for webhook outbox: %w", err)
+			}
+			return smRepository.InsertOutboxRow(ctx, tx, instance.InstanceID, nil, nil, actionName, params)
 		},
 	)
 	if cfg.EnableDevEndpoints {
-		ppiService.RegisterAdapter(fake.NewFakeAdapter())
+		ppiService.RegisterAdapter(fake.NewFakeAdapter(cfg.FakeWebhookSecret))
 	}
 
 	publishWebhookAction := worker.NewPublishWebhookAction(rabbitBroker)
@@ -217,6 +246,7 @@ func run() error {
 
 	// Configure & Start HTTP Server
 	srv := api.NewServer(cfg, api.Deps{
+		Authenticator:          authenticator,
 		Pool:                   deps.Pool,
 		AccountService:         accountSvc,
 		PlanService:            planSvc,

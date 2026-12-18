@@ -57,6 +57,26 @@ func (r *Repository) Create(
 	)
 }
 
+func (r *Repository) CreateMembership(
+	ctx context.Context,
+	db sqlcgen.DBTX,
+	accountID int64,
+	subject string,
+	role string,
+) error {
+	if accountID <= 0 || strings.TrimSpace(subject) == "" || role == "" {
+		return errors.New("account ID, subject, and role are required for membership")
+	}
+	if err := sqlcgen.New(db).CreateAccountMembership(ctx, sqlcgen.CreateAccountMembershipParams{
+		AccountID: accountID,
+		Subject:   subject,
+		Role:      role,
+	}); err != nil {
+		return fmt.Errorf("create account membership: %w", err)
+	}
+	return nil
+}
+
 func (r *Repository) UpdateStatus(
 	ctx context.Context,
 	db sqlcgen.DBTX,

@@ -27,6 +27,13 @@ type Account struct {
 	CreatedAt         time.Time   `json:"created_at"`
 }
 
+type AccountMembership struct {
+	AccountID int64     `json:"account_id"`
+	Subject   string    `json:"subject"`
+	Role      string    `json:"role"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type AccountStatus struct {
 	AccountStatusCode string      `json:"account_status_code"`
 	Description       pgtype.Text `json:"description"`

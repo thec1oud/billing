@@ -19,6 +19,7 @@ import (
 	accountrepo "github.com/thec1oud/billing/internal/account/repository"
 	accountsvc "github.com/thec1oud/billing/internal/account/service"
 	accountstatemachine "github.com/thec1oud/billing/internal/account/statemachine"
+	"github.com/thec1oud/billing/internal/auth"
 	"github.com/thec1oud/billing/internal/config"
 	"github.com/thec1oud/billing/internal/infra/api"
 	"github.com/thec1oud/billing/internal/infra/messaging"
@@ -57,6 +58,21 @@ import (
 	tariffrepo "github.com/thec1oud/billing/internal/tariff/repository"
 	tariffservice "github.com/thec1oud/billing/internal/tariff/service"
 )
+
+type integrationAuthenticator struct{}
+
+func (integrationAuthenticator) Authenticate(token string) (auth.Principal, error) {
+	switch token {
+	case "integration-test-token":
+		return auth.Principal{Subject: "integration-test-user"}, nil
+	case "other-user-token":
+		return auth.Principal{Subject: "other-user"}, nil
+	case "viewer-token":
+		return auth.Principal{Subject: "viewer-user"}, nil
+	default:
+		return auth.Principal{}, fmt.Errorf("invalid integration test token")
+	}
+}
 
 func TestAPI_E2E_Walkthrough(t *testing.T) {
 	if testing.Short() {
@@ -120,7 +136,7 @@ func TestAPI_E2E_Walkthrough(t *testing.T) {
 
 	ppiRepo := ppirepo.NewPostgresRepository()
 	ppiService := ppisvc.NewService(cluster.DBPool, ppiRepo, paymentAttemptSvc, nil)
-	ppiService.RegisterAdapter(fake.NewFakeAdapter())
+	ppiService.RegisterAdapter(fake.NewFakeAdapter("test-webhook-secret-with-at-least-32-bytes"))
 
 	invoiceRepository := invoicerepo.NewPostgresRepository(cluster.DBPool)
 
@@ -142,8 +158,9 @@ func TestAPI_E2E_Walkthrough(t *testing.T) {
 	require.NoError(t, err)
 
 	// 3. Setup Server
-	cfg := &config.Config{AppPort: "8080"}
+	cfg := &config.Config{AppPort: "8080", EnableDevEndpoints: true}
 	deps := api.Deps{
+		Authenticator:          integrationAuthenticator{},
 		Pool:                   cluster.DBPool,
 		AccountService:         accountSvc,
 		PlanService:            planSvc,
@@ -166,13 +183,17 @@ func TestAPI_E2E_Walkthrough(t *testing.T) {
 	}
 
 	// Helper for HTTP requests
-	doJSON := func(method, path string, body any, out any) *http.Response {
+	doJSONAs := func(token, method, path string, body any, out any) *http.Response {
 		var reqBody []byte
 		if body != nil {
 			reqBody, _ = json.Marshal(body)
 		}
 		req, _ := http.NewRequest(method, ts.URL+path, bytes.NewReader(reqBody))
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		if path == "/api/v1/webhooks/fake" {
+			req.Header.Set("X-Fake-Signature", fake.SignWebhook(reqBody, "test-webhook-secret-with-at-least-32-bytes"))
+		}
 		resp, err := client.Do(req)
 		require.NoError(t, err)
 		if out != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -184,6 +205,9 @@ func TestAPI_E2E_Walkthrough(t *testing.T) {
 		}
 		return resp
 	}
+	doJSON := func(method, path string, body any, out any) *http.Response {
+		return doJSONAs("integration-test-token", method, path, body, out)
+	}
 
 	// Phase 1: Account Creation & Activation
 	var account accountmodel.Account
@@ -194,6 +218,17 @@ func TestAPI_E2E_Walkthrough(t *testing.T) {
 	}, &account)
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	require.NotZero(t, account.AccountID)
+
+	require.NoError(t, accountRepo.CreateMembership(ctx, cluster.DBPool, account.AccountID, "viewer-user", "viewer"))
+	resp = doJSONAs("other-user-token", http.MethodGet, fmt.Sprintf("/api/v1/accounts/%d", account.AccountID), nil, nil)
+	require.Equal(t, http.StatusNotFound, resp.StatusCode)
+	resp.Body.Close()
+	resp = doJSONAs("viewer-token", http.MethodGet, fmt.Sprintf("/api/v1/accounts/%d", account.AccountID), nil, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	resp.Body.Close()
+	resp = doJSONAs("viewer-token", http.MethodPost, fmt.Sprintf("/api/v1/accounts/%d/suspend", account.AccountID), map[string]string{"reason": "not permitted"}, nil)
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+	resp.Body.Close()
 
 	resp = doJSON("POST", fmt.Sprintf("/api/v1/accounts/%d/activate", account.AccountID), nil, &account)
 	require.Equal(t, http.StatusOK, resp.StatusCode)

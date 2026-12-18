@@ -2,6 +2,26 @@
 
 The **Platform BFF** (`platform/bff/`) is a Node.js Express service running on port `3000`. It serves as the secure edge gateway for browser web clients, sanitizing inputs, enforcing security headers and rate limits, and communicating with the Core Billing Service over private HTTP.
 
+All business routes require a valid OIDC bearer access token. The BFF verifies it and forwards it to Go, which verifies it independently. Public health probes and signed provider webhooks are exempt from bearer authentication. Configure `AUTH_JWKS_URL`, `AUTH_ISSUER`, and `AUTH_AUDIENCE`; the JWKS endpoint must use HTTPS except for localhost and the development-only Compose mock IdP. Go loads the JWKS on the first token verification, not during startup; while the IdP is unavailable, authenticated requests fail closed and later requests retry.
+
+## Account Membership Authorization
+
+The Go service authorizes account, invoice, and subscription access through `account_memberships`, keyed by the verified OIDC `sub` and `account_id`. Invoice and subscription IDs are resolved to their account before access is granted; caller-supplied account IDs alone do not grant access. A resource outside the caller's memberships is returned as `404`.
+
+Creating an account automatically makes its authenticated creator an `owner`. Membership roles are:
+
+- `owner` and `admin`: read and write account resources, including account management.
+- `billing`: read account resources and perform billing writes, but cannot manage account status.
+- `viewer`: read-only access.
+
+Existing accounts are not automatically assigned to token subjects. Until an operator provisions a membership, access is denied. Membership provisioning is currently an operator task; use the verified OIDC subject, not a display name or email:
+
+```sql
+INSERT INTO account_memberships (account_id, subject, role)
+VALUES (123, '<verified-oidc-subject>', 'owner')
+ON CONFLICT (account_id, subject) DO UPDATE SET role = EXCLUDED.role;
+```
+
 ---
 
 ## 1. Gateway Middleware Pipeline
@@ -11,7 +31,7 @@ Every request passing through the BFF undergoes strict validation and enrichment
 1. **Security Headers**: Managed by `helmet` (Strict-Transport-Security, X-Content-Type-Options, DNS Prefetch Control, Frameguard).
 2. **CORS**: Configured to restrict origin access while allowing headers `Content-Type`, `Authorization`, and `X-Request-Id`.
 3. **Request Correlation (`X-Request-Id`)**: Injected into every request context and forwarded downstream to the Go service.
-4. **Rate Limiting**: Configured at **100 requests per minute** per client IP on `/api/*`. Returns `429 Too Many Requests` when exceeded.
+4. **Rate Limiting**: Defaults to **120 requests per minute** per client IP on `/api/*` (configurable with `RATE_LIMIT_WINDOW_MS` and `RATE_LIMIT_MAX`). Returns `429 Too Many Requests` when exceeded.
 5. **Payload Size Guard**: Body parser caps JSON input at **100kb** (`413 Payload Too Large` on violation).
 6. **Strict Field Parsing**: Uses custom validator builders (`shared/http/validate.js`) that reject unexpected keys or malformed datatypes before dispatching to the Go billing service.
 
@@ -64,6 +84,7 @@ The BFF exposes a curated subset of endpoints designed for browser interaction:
 ### Accounts
 - `POST /api/v1/accounts`: Validates body (strips unexpected keys) and calls `POST /api/v1/accounts` on the billing service.
 - `POST /api/v1/accounts/:accountId/activate`: Calls `POST /api/v1/accounts/{accountID}/activate`.
+- Account reads and mutations are checked against the caller's membership and role in the Go service.
 
 ### Tariffs & Plans
 - `POST /api/v1/tariffs`: Parses monetary figures and tier arrays, forwarding to `POST /api/v1/tariffs`.

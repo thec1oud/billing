@@ -11,6 +11,7 @@ import (
 	"github.com/thec1oud/billing/internal/shared/statemachine/registry"
 	"github.com/thec1oud/billing/internal/shared/statemachine/repository"
 	"github.com/thec1oud/billing/internal/shared/testutil"
+	subscriptionstatemachine "github.com/thec1oud/billing/internal/subscription/statemachine"
 )
 
 type noopGuard struct{}
@@ -24,6 +25,13 @@ type noopAction struct{}
 
 func (noopAction) Name() string { return "noop" }
 func (noopAction) Execute(ctx context.Context, db sqlcgen.DBTX, ec *model.ExecutionContext, params json.RawMessage) error {
+	return nil
+}
+
+type namedNoopAction string
+
+func (a namedNoopAction) Name() string { return string(a) }
+func (namedNoopAction) Execute(context.Context, sqlcgen.DBTX, *model.ExecutionContext, json.RawMessage) error {
 	return nil
 }
 
@@ -151,5 +159,42 @@ func TestPublish_SecondActiveVersion_DeactivatesFirst(t *testing.T) {
 	}
 	if active.DefinitionID != definitionIDv2 || active.Version != 2 {
 		t.Fatalf("expected v2 to be the sole active definition, got version=%d", active.Version)
+	}
+}
+
+func TestPublish_NextVersionRecoversFromLegacyDefinitionWithoutHash(t *testing.T) {
+	pool := testutil.NewPostgresContainer(t)
+	ctx := context.Background()
+	repo := repository.NewPostgresRepository(pool)
+	reg := registry.New()
+	for _, actionName := range []string{
+		"subscription.action.pause",
+		"subscription.action.resume",
+		"subscription.action.cancel",
+	} {
+		if err := reg.RegisterAction(namedNoopAction(actionName)); err != nil {
+			t.Fatalf("register action %s: %v", actionName, err)
+		}
+	}
+
+	_, err := pool.Exec(ctx, `
+		INSERT INTO sm_definitions (machine_type, version, initial_state, is_active)
+		VALUES ($1, 1, 'ACTIVE', TRUE)
+	`, subscriptionstatemachine.SubscriptionMachineType)
+	if err != nil {
+		t.Fatalf("insert legacy hashless definition: %v", err)
+	}
+
+	spec := subscriptionstatemachine.BuildSubscriptionDefinitionSpec()
+	if _, err := loader.Publish(ctx, pool, repo, reg, spec); err != nil {
+		t.Fatalf("publish current subscription definition: %v", err)
+	}
+
+	active, err := repo.GetActiveDefinition(ctx, nil, subscriptionstatemachine.SubscriptionMachineType)
+	if err != nil {
+		t.Fatalf("get active subscription definition: %v", err)
+	}
+	if active.Version != 2 {
+		t.Fatalf("active subscription definition version = %d, want 2", active.Version)
 	}
 }

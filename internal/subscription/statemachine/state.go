@@ -25,7 +25,7 @@ const (
 //go:embed state_machine.json
 var subscriptionStateMachineJSON []byte
 
-// BuildSubscriptionDefinitionSpec returns the Version 1 blueprint parsed from embedded JSON
+// BuildSubscriptionDefinitionSpec returns the current versioned blueprint parsed from embedded JSON.
 func BuildSubscriptionDefinitionSpec() loader.DefinitionSpec {
 	var spec loader.DefinitionSpec
 	if err := json.Unmarshal(subscriptionStateMachineJSON, &spec); err != nil {
