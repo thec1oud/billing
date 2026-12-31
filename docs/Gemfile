@@ -1,4 +1,4 @@
 source "https://rubygems.org"
 
-gem "jekyll"
-gem "jekyll-mermaid"
+# Same gem set GitHub Pages uses, so a local `bundle exec jekyll serve` matches the published site.
+gem "github-pages", group: :jekyll_plugins
