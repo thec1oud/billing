@@ -55,6 +55,12 @@ func (m *mockInvoiceFetcher) Get(ctx context.Context, invoiceID int64) (invoicem
 	}, nil
 }
 
+// minioImage is the S3-compatible server used by this test. MinIO no longer
+// publishes community images to Docker Hub or quay.io, so the test uses
+// Chainguard's build of the MinIO server, which the testcontainers module
+// can start with its default "server /data" command.
+const minioImage = "cgr.dev/chainguard/minio:latest"
+
 func createS3Bucket(ctx context.Context, endpoint, accessKey, secretKey, bucket string) error {
 	awsCfg, err := config.LoadDefaultConfig(ctx,
 		config.WithRegion("us-east-1"),
@@ -89,7 +95,7 @@ func TestReceiptWorker_EndToEnd(t *testing.T) {
 	// Ensure bin directory exists for MinIO data mount
 	_ = os.MkdirAll("../../bin/minio_data", 0755)
 
-	minioContainer, err := minio.Run(ctx, "quay.io/minio/minio:latest",
+	minioContainer, err := minio.Run(ctx, minioImage,
 		minio.WithUsername("testuser"),
 		minio.WithPassword("testpass123"),
 	)
