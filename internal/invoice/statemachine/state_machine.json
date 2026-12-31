@@ -1,6 +1,6 @@
 {
   "MachineType": "invoice_lifecycle",
-  "Version": 2,
+  "Version": 3,
   "InitialState": "DRAFT",
   "Activate": true,
   "States": [
@@ -37,6 +37,17 @@
           "ActionName": "invoice.action.mark_paid",
           "ParamsKind": "STATIC",
           "Mode": "SYNC",
+          "OnError": "ABORT"
+        },
+        {
+          "Seq": 2,
+          "ActionName": "PublishWebhook",
+          "ParamsKind": "STATIC",
+          "Params": {
+            "routing_key": "invoice.paid",
+            "payload_from_context": true
+          },
+          "Mode": "ASYNC",
           "OnError": "ABORT"
         }
       ]

@@ -20,8 +20,8 @@ const InvoiceMachineType = "invoice_lifecycle"
 //go:embed state_machine.json
 var invoiceStateMachineJSON []byte
 
-// BuildInvoiceDefinitionSpec returns the current (Version 2) blueprint parsed from embedded JSON.
-// Version 2 renamed the emitted events from invoice.* to billing.invoice.*.
+// BuildInvoiceDefinitionSpec returns the current (Version 3) blueprint parsed from embedded JSON.
+// Version 3 publishes invoice.paid to the broker through the transactional outbox.
 func BuildInvoiceDefinitionSpec() loader.DefinitionSpec {
 	var spec loader.DefinitionSpec
 	if err := json.Unmarshal(invoiceStateMachineJSON, &spec); err != nil {
