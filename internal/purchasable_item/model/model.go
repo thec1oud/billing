@@ -9,6 +9,8 @@ import (
 
 type ItemTypeCode string
 
+var ErrPurchasableItemNotFound = errors.New("purchasable item not found")
+
 const (
 	ItemTypePlan           ItemTypeCode = "PLAN"
 	ItemTypeOneTimeService ItemTypeCode = "ONE_TIME_SERVICE"

@@ -1,32 +1,65 @@
 package repository
 
-import "testing"
+import (
+	"errors"
+	"testing"
 
-func TestResolvePaymentMethodDetails(t *testing.T) {
-	providerCode, paymentTypeCode, err := resolvePaymentMethodDetails("pm_chapa_active")
-	if err != nil {
-		t.Fatalf("resolvePaymentMethodDetails(pm_chapa_active) returned error: %v", err)
-	}
-	if providerCode != "chapa" {
-		t.Fatalf("providerCode = %q, want %q", providerCode, "chapa")
-	}
-	if paymentTypeCode != "mobile_money" {
-		t.Fatalf("paymentTypeCode = %q, want %q", paymentTypeCode, "mobile_money")
+	"github.com/thec1oud/billing/internal/account/model"
+)
+
+func TestAddPaymentMethod_ValidatesInputBeforeDatabaseAccess(t *testing.T) {
+	r := New(nil)
+	cases := []struct {
+		name      string
+		accountID int64
+		in        model.AddPaymentMethodInput
+	}{
+		{
+			name:      "zero account id",
+			accountID: 0,
+			in: model.AddPaymentMethodInput{
+				PaymentMethodID: "pm_live_1",
+				ProviderCode:    "chapa",
+				PaymentTypeCode: "mobile_money",
+			},
+		},
+		{
+			name:      "missing payment method id",
+			accountID: 1,
+			in: model.AddPaymentMethodInput{
+				ProviderCode:    "chapa",
+				PaymentTypeCode: "mobile_money",
+			},
+		},
+		{
+			name:      "missing provider code",
+			accountID: 1,
+			in: model.AddPaymentMethodInput{
+				PaymentMethodID: "pm_live_1",
+				PaymentTypeCode: "card",
+			},
+		},
+		{
+			name:      "unsupported payment type",
+			accountID: 1,
+			in: model.AddPaymentMethodInput{
+				PaymentMethodID: "pm_live_1",
+				ProviderCode:    "stripe",
+				PaymentTypeCode: "crypto",
+			},
+		},
 	}
 
-	providerCode, paymentTypeCode, err = resolvePaymentMethodDetails("pm_stripe_card_fail")
-	if err != nil {
-		t.Fatalf("resolvePaymentMethodDetails(pm_stripe_card_fail) returned error: %v", err)
-	}
-	if providerCode != "stripe" {
-		t.Fatalf("providerCode = %q, want %q", providerCode, "stripe")
-	}
-	if paymentTypeCode != "card" {
-		t.Fatalf("paymentTypeCode = %q, want %q", paymentTypeCode, "card")
-	}
-
-	if _, _, err = resolvePaymentMethodDetails("missing-method"); err == nil {
-		t.Fatal("resolvePaymentMethodDetails(missing-method) = nil, want error")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := r.AddPaymentMethod(t.Context(), nil, tc.accountID, tc.in)
+			if err == nil {
+				t.Fatal("expected error, got nil")
+			}
+			if tc.accountID > 0 && !errors.Is(err, model.ErrInvalidPaymentMethod) {
+				t.Fatalf("expected ErrInvalidPaymentMethod, got %v", err)
+			}
+		})
 	}
 }
 

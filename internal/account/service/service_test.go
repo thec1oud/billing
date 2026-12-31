@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -39,6 +40,30 @@ func TestCreateRejectsInvalidBillingConfigurationBeforeRepositoryAccess(t *testi
 			}
 			if !strings.Contains(err.Error(), tc.name) && tc.name != "net terms" {
 				t.Fatalf("Create error = %v, want %s validation error", err, tc.name)
+			}
+		})
+	}
+}
+
+func TestAddPaymentMethodRejectsInvalidInputBeforeRepositoryAccess(t *testing.T) {
+	t.Parallel()
+
+	svc := New(nil)
+	actor := eventmodel.Actor{Type: eventmodel.ActorTypeSystem, ID: "test"}
+	cases := []struct {
+		name  string
+		input model.AddPaymentMethodInput
+	}{
+		{"empty payment method id", model.AddPaymentMethodInput{ProviderCode: "chapa", PaymentTypeCode: "mobile_money"}},
+		{"empty provider code", model.AddPaymentMethodInput{PaymentMethodID: "pm_1", PaymentTypeCode: "card"}},
+		{"invalid payment type", model.AddPaymentMethodInput{PaymentMethodID: "pm_1", ProviderCode: "stripe", PaymentTypeCode: "cash"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := svc.AddPaymentMethod(context.Background(), actor, 1, tc.input)
+			if !errors.Is(err, model.ErrInvalidPaymentMethod) {
+				t.Fatalf("AddPaymentMethod error = %v, want ErrInvalidPaymentMethod", err)
 			}
 		})
 	}

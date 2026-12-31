@@ -12,7 +12,7 @@ import (
 type PurchasableItem = itemmodel.PurchasableItem
 type ItemTypeCode = itemmodel.ItemTypeCode
 
-var ErrPurchasableItemNotFound = itemrepo.ErrPurchasableItemNotFound
+var ErrPurchasableItemNotFound = itemmodel.ErrPurchasableItemNotFound
 
 const ItemTypePlan = itemmodel.ItemTypePlan
 const ItemTypeOneTimeService = itemmodel.ItemTypeOneTimeService

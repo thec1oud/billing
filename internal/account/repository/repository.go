@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/thec1oud/billing/internal/account/model"
-	"github.com/thec1oud/billing/internal/ppi/adapters"
 	"github.com/thec1oud/billing/internal/shared/sqlcgen"
 )
 
@@ -115,12 +114,13 @@ func (r *Repository) AddPaymentMethod(
 	ctx context.Context,
 	db sqlcgen.DBTX,
 	accountID int64,
-	reference string,
+	in model.AddPaymentMethodInput,
 ) error {
-	if accountID <= 0 || reference == "" {
-		return errors.New(
-			"account id and payment method reference are required",
-		)
+	if accountID <= 0 {
+		return errors.New("account id must be greater than zero")
+	}
+	if err := in.Validate(); err != nil {
+		return err
 	}
 
 	status, err := r.LockAccountForUpdate(ctx, db, accountID)
@@ -128,11 +128,11 @@ func (r *Repository) AddPaymentMethod(
 		return err
 	}
 
-	if model.Status(status) == model.StatusClosed {
+	if status == model.StatusClosed {
 		return model.ErrClosed
 	}
 
-	if model.Status(status) != model.StatusActive {
+	if status != model.StatusActive {
 		return fmt.Errorf(
 			"%w: payment method requires ACTIVE account",
 			model.ErrInvalidStateTransition,
@@ -143,19 +143,23 @@ func (r *Repository) AddPaymentMethod(
 		return fmt.Errorf("clear default payment method: %w", err)
 	}
 
-	providerCode, paymentTypeCode, err := resolvePaymentMethodDetails(reference)
-	if err != nil {
-		return fmt.Errorf("resolve payment method details: %w", err)
-	}
-
 	params := sqlcgen.CreatePaymentMethodParams{
 		AccountID:           accountID,
-		PaymentProviderCode: providerCode,
-		ProviderReference:   reference,
-		PaymentTypeCode:     paymentTypeCode,
+		PaymentProviderCode: in.ProviderCode,
+		ProviderReference:   in.PaymentMethodID,
+		PaymentTypeCode:     in.PaymentTypeCode,
 	}
 
 	if err := sqlcgen.New(db).CreatePaymentMethod(ctx, params); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			switch pgErr.Code {
+			case "23503":
+				return fmt.Errorf("%w: unsupported provider_code %q", model.ErrInvalidPaymentMethod, in.ProviderCode)
+			case "23505":
+				return model.ErrDuplicatePaymentMethod
+			}
+		}
 		return fmt.Errorf("create payment method: %w", err)
 	}
 
@@ -177,28 +181,6 @@ func createParams(in model.CreateInput) sqlcgen.CreateAccountParams {
 		BillingAddress:   defaultJSON(in.BillingAddress),
 		ComplianceFlags:  defaultJSON(in.ComplianceFlags),
 		Metadata:         defaultJSON(in.Metadata),
-	}
-}
-
-func resolvePaymentMethodDetails(reference string) (string, string, error) {
-	method, ok := adapters.MockPaymentMethods[reference]
-	if !ok {
-		return "", "", errors.New("payment method not found")
-	}
-
-	providerCode := strings.TrimSpace(method.ProviderID)
-	providerCode = strings.TrimPrefix(providerCode, "prov_")
-	if providerCode == "" {
-		providerCode = "fake"
-	}
-
-	switch strings.ToUpper(strings.TrimSpace(string(method.MethodType))) {
-	case "CARD":
-		return providerCode, "card", nil
-	case "MOBILE_MONEY":
-		return providerCode, "mobile_money", nil
-	default:
-		return "", "", fmt.Errorf("unsupported payment method type %q", method.MethodType)
 	}
 }
 

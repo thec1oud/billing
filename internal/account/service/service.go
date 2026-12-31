@@ -13,7 +13,6 @@ import (
 	"github.com/thec1oud/billing/internal/account/model"
 	"github.com/thec1oud/billing/internal/account/repository"
 	"github.com/thec1oud/billing/internal/account/statemachine"
-	"github.com/thec1oud/billing/internal/ppi/adapters"
 	eventmodel "github.com/thec1oud/billing/internal/shared/eventstore/model"
 	eventservice "github.com/thec1oud/billing/internal/shared/eventstore/service"
 	"github.com/thec1oud/billing/internal/shared/money"
@@ -251,10 +250,10 @@ func (s *Service) AddPaymentMethod(
 	ctx context.Context,
 	actor eventmodel.Actor,
 	id int64,
-	paymentMethodID string,
+	in model.AddPaymentMethodInput,
 ) (model.Account, error) {
-	if _, ok := adapters.MockPaymentMethods[paymentMethodID]; !ok {
-		return model.Account{}, ErrPaymentMethodNotFound
+	if err := in.Validate(); err != nil {
+		return model.Account{}, err
 	}
 
 	tx, err := s.repository.Pool().Begin(ctx)
@@ -267,7 +266,7 @@ func (s *Service) AddPaymentMethod(
 		ctx,
 		tx,
 		id,
-		paymentMethodID,
+		in,
 	); err != nil {
 		return model.Account{}, err
 	}
@@ -288,7 +287,7 @@ func (s *Service) AddPaymentMethod(
 			Actor:         actor,
 			Payload: account.PaymentMethodAdded{
 				AccountID:       id,
-				PaymentMethodID: paymentMethodID,
+				PaymentMethodID: in.PaymentMethodID,
 			},
 		},
 	)
@@ -302,7 +301,3 @@ func (s *Service) AddPaymentMethod(
 
 	return result, nil
 }
-
-var ErrPaymentMethodNotFound = errors.New(
-	"payment method not found",
-)

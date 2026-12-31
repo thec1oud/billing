@@ -736,11 +736,18 @@ components:
 
     PaymentMethodRequest:
       type: object
-      required: [payment_method_id]
+      required: [payment_method_id, provider_code, payment_type_code]
       properties:
         payment_method_id:
           type: string
           example: pm_chapa_active
+        provider_code:
+          type: string
+          example: chapa
+        payment_type_code:
+          type: string
+          enum: [card, bank, mobile_money]
+          example: mobile_money
 
     Tier:
       type: object

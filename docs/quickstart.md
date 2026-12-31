@@ -18,7 +18,7 @@ curl -X POST http://localhost:8080/api/v1/tariffs \
     "name": "Pro Plan Base Fee",
     "tariff_type_code": "FLAT_FEE",
     "amount": {
-      "amount_minor": 1000, 
+      "amount_minor": 1000,
       "currency": "USD"
     }
   }'
@@ -50,7 +50,7 @@ curl -X POST http://localhost:8080/api/v1/plans \
 ---
 
 ## Step 3: Create an Account
-An **Account** represents your customer. 
+An **Account** represents your customer.
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/accounts \
@@ -72,13 +72,15 @@ curl -X POST http://localhost:8080/api/v1/accounts/1/activate
 ---
 
 ## Step 4: Add a Payment Method
-Before creating a subscription, the account needs a payment method on file. For testing purposes, we can attach a mock active payment method.
+Before creating a subscription, you can attach a tokenized payment method on file.
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/accounts/1/payment-methods \
   -H "Content-Type: application/json" \
   -d '{
-    "payment_method_id": "pm_chapa_active"
+    "payment_method_id": "pm_chapa_active",
+    "provider_code": "chapa",
+    "payment_type_code": "mobile_money"
   }'
 ```
 
