@@ -11,6 +11,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/thec1oud/billing/internal/infra/logger"
 	"github.com/thec1oud/billing/internal/shared/statemachine/engine"
 	"github.com/thec1oud/billing/internal/shared/statemachine/model"
 	"github.com/thec1oud/billing/internal/shared/statemachine/repository"
@@ -61,16 +62,23 @@ type Poller struct {
 	engine *engine.Engine
 	repo   *repository.PostgresRepository
 	cfg    Config
+	log    *slog.Logger
 
 	stopCh chan struct{}
 	doneCh chan struct{}
 }
 
-func NewPoller(eng *engine.Engine, repo *repository.PostgresRepository, cfg Config) *Poller {
+func NewPoller(eng *engine.Engine, repo *repository.PostgresRepository, cfg Config, logs ...*slog.Logger) *Poller {
+	log := logger.ForComponent("statemachine_scheduler")
+	if len(logs) > 0 {
+		log = logs[0]
+	}
+
 	return &Poller{
 		engine: eng,
 		repo:   repo,
 		cfg:    cfg.withDefaults(),
+		log:    log,
 		stopCh: make(chan struct{}),
 		doneCh: make(chan struct{}),
 	}
@@ -104,11 +112,11 @@ func (p *Poller) run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if err := p.Tick(ctx); err != nil {
-				slog.Error("scheduler poller tick failed", "error", err)
+				p.log.Error("scheduler poller tick failed", logger.Err(err))
 			}
 		case <-reapTicker.C:
 			if _, err := p.Reap(ctx); err != nil {
-				slog.Error("scheduler poller reap failed", "error", err)
+				p.log.Error("scheduler poller reap failed", logger.Err(err))
 			}
 		}
 	}
@@ -139,17 +147,17 @@ func (p *Poller) fire(ctx context.Context, row repository.ScheduleRow) {
 	if err != nil {
 		if row.Attempts >= p.cfg.MaxAttempts {
 			if merr := p.repo.MarkScheduleFailed(ctx, nil, row.ScheduleID, err.Error()); merr != nil {
-				slog.Error("mark schedule failed failed", "schedule_id", row.ScheduleID, "error", merr)
+				p.log.Error("mark schedule failed failed", slog.String("schedule_id", row.ScheduleID.String()), logger.Err(merr))
 			}
 			return
 		}
 		if merr := p.repo.MarkScheduleRetry(ctx, nil, row.ScheduleID, err.Error()); merr != nil {
-			slog.Error("mark schedule retry failed", "schedule_id", row.ScheduleID, "error", merr)
+			p.log.Error("mark schedule retry failed", slog.String("schedule_id", row.ScheduleID.String()), logger.Err(merr))
 		}
 		return
 	}
 
 	if err := p.repo.MarkScheduleFired(ctx, nil, row.ScheduleID); err != nil {
-		slog.Error("mark schedule fired failed", "schedule_id", row.ScheduleID, "error", err)
+		p.log.Error("mark schedule fired failed", slog.String("schedule_id", row.ScheduleID.String()), logger.Err(err))
 	}
 }

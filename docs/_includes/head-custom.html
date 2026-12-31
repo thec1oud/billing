@@ -1,0 +1,29 @@
+<!-- start custom head snippets -->
+
+<!-- Setup Google Analytics (kept from the theme's default head-custom.html) -->
+{% include head-custom-google-analytics.html %}
+
+<!--
+  Render ```mermaid code blocks as diagrams. GitHub Pages only allows its
+  whitelisted plugins, so the diagrams are drawn in the browser instead of at
+  build time. github.com renders the same fenced blocks natively.
+-->
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+
+  const blocks = document.querySelectorAll(
+    "div.language-mermaid pre code, pre > code.language-mermaid, pre[lang='mermaid'] > code"
+  );
+  for (const code of blocks) {
+    const source = code.closest("div.language-mermaid") || code.closest("pre");
+    const diagram = document.createElement("pre");
+    diagram.className = "mermaid";
+    diagram.textContent = code.textContent;
+    source.replaceWith(diagram);
+  }
+
+  mermaid.initialize({ startOnLoad: false });
+  await mermaid.run({ querySelector: "pre.mermaid" });
+</script>
+
+<!-- end custom head snippets -->

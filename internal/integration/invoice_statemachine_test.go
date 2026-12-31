@@ -1,3 +1,5 @@
+//go:build integration
+
 package integration
 
 import (
@@ -7,10 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/thec1oud/billing/internal/invoice/statemachine"
 	invoicemodel "github.com/thec1oud/billing/internal/invoice/model"
 	invoicerepo "github.com/thec1oud/billing/internal/invoice/repository"
 	invoiceservice "github.com/thec1oud/billing/internal/invoice/service"
+	"github.com/thec1oud/billing/internal/invoice/statemachine"
+	ppiworker "github.com/thec1oud/billing/internal/ppi/worker"
 	eventmodel "github.com/thec1oud/billing/internal/shared/eventstore/model"
 	eventrepo "github.com/thec1oud/billing/internal/shared/eventstore/repository"
 	eventservice "github.com/thec1oud/billing/internal/shared/eventstore/service"
@@ -36,6 +39,9 @@ func TestInvoiceStateMachine_E2E(t *testing.T) {
 	// 2. Initialize State Machine repositories, engine, and registry
 	smRegistry := sm_registry.New()
 	smRepository := sm_repo.NewPostgresRepository(cluster.DBPool)
+	if err := smRegistry.RegisterAction(ppiworker.NewPublishWebhookAction(nil)); err != nil {
+		t.Fatalf("failed to register publish webhook action: %v", err)
+	}
 
 	eventStore := eventrepo.NewPostgresEventStore(cluster.DBPool)
 	eventSvc := eventservice.NewService(eventStore)
@@ -111,7 +117,9 @@ func TestInvoiceStateMachine_E2E(t *testing.T) {
 	}
 
 	// Verify State Machine state is initialized to DRAFT
-	instance, err := smEngine.GetInstanceBySubject(ctx, "invoice", fmt.Sprintf("%d", draft.InvoiceID), sm_model.MachineType(statemachine.InvoiceMachineType))
+	instance, err := smEngine.GetInstanceBySubject(
+		ctx, "invoice", fmt.Sprintf("%d", draft.InvoiceID), sm_model.MachineType(statemachine.InvoiceMachineType),
+	)
 	if err != nil {
 		t.Fatalf("failed to fetch state machine instance: %v", err)
 	}
@@ -144,7 +152,9 @@ func TestInvoiceStateMachine_E2E(t *testing.T) {
 	}
 
 	// Verify State Machine state transitioned to OPEN
-	instance, err = smEngine.GetInstanceBySubject(ctx, "invoice", fmt.Sprintf("%d", draft.InvoiceID), sm_model.MachineType(statemachine.InvoiceMachineType))
+	instance, err = smEngine.GetInstanceBySubject(
+		ctx, "invoice", fmt.Sprintf("%d", draft.InvoiceID), sm_model.MachineType(statemachine.InvoiceMachineType),
+	)
 	if err != nil {
 		t.Fatalf("failed to fetch state machine instance: %v", err)
 	}
@@ -179,7 +189,9 @@ func TestInvoiceStateMachine_E2E(t *testing.T) {
 	}
 
 	// Verify State Machine state transitioned to PAID and marked COMPLETED
-	instance, err = smEngine.GetInstanceBySubject(ctx, "invoice", fmt.Sprintf("%d", draft.InvoiceID), sm_model.MachineType(statemachine.InvoiceMachineType))
+	instance, err = smEngine.GetInstanceBySubject(
+		ctx, "invoice", fmt.Sprintf("%d", draft.InvoiceID), sm_model.MachineType(statemachine.InvoiceMachineType),
+	)
 	if err != nil {
 		t.Fatalf("failed to fetch state machine instance: %v", err)
 	}

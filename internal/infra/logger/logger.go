@@ -1,6 +1,7 @@
 package logger
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lmittmann/tint"
+
 	"github.com/thec1oud/billing/internal/config"
 )
 
@@ -72,29 +74,27 @@ func InitGlobalLogger(cfg *config.Config) ([]io.Closer, error) {
 		opts.AddSource = true // Helps trace log origin during dev
 	}
 
-	var handler slog.Handler
+	var appLogger *slog.Logger
 	if strings.EqualFold(cfg.AppEnv, "production") {
-		handler = slog.NewJSONHandler(combinedWriter, opts)
+		appLogger = slog.New(slog.NewJSONHandler(combinedWriter, opts))
 	} else {
-		handler = tint.NewHandler(combinedWriter, &tint.Options{
+		appLogger = slog.New(tint.NewTextHandler(combinedWriter, &tint.Options{
 			Level:      opts.Level,
 			TimeFormat: time.RFC3339,
 			AddSource:  opts.AddSource,
-		})
+		}))
 	}
 
-	logger := slog.New(handler)
-
 	// 1. Set global slog default
-	slog.SetDefault(logger)
+	slog.SetDefault(appLogger)
 
 	// 2. Redirect standard log package output (used by third-party packages / driver internals) to slog
 	log.SetFlags(0)
-	log.SetOutput(slog.NewLogLogger(handler, slog.LevelInfo).Writer())
+	log.SetOutput(slog.NewLogLogger(appLogger.Handler(), slog.LevelInfo).Writer())
 
-	slog.Info("logger pipeline initialized successfully",
-		"env", cfg.AppEnv,
-		"targets_count", len(writers),
+	appLogger.Info("logger pipeline initialized successfully",
+		slog.String("env", cfg.AppEnv),
+		slog.Int("targets_count", len(writers)),
 	)
 
 	return closers, nil
@@ -108,4 +108,22 @@ func Err(err error) slog.Attr {
 // ForComponent creates a child logger tagged with the submodule name.
 func ForComponent(name string) *slog.Logger {
 	return slog.Default().With(slog.String("component", name))
+}
+
+type requestIDKey struct{}
+
+func WithRequestID(ctx context.Context, requestID string) context.Context {
+	return context.WithValue(ctx, requestIDKey{}, requestID)
+}
+
+func RequestID(ctx context.Context) string {
+	requestID, _ := ctx.Value(requestIDKey{}).(string)
+	return requestID
+}
+
+func FromContext(ctx context.Context, log *slog.Logger) *slog.Logger {
+	if requestID := RequestID(ctx); requestID != "" {
+		return log.With(slog.String("request_id", requestID))
+	}
+	return log
 }

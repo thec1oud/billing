@@ -1,10 +1,13 @@
 package model
 
 import (
+	"errors"
 	"time"
 
 	"github.com/thec1oud/billing/internal/shared/money"
 )
+
+var ErrInvoiceNotFound = errors.New("invoice not found")
 
 type Status string
 
@@ -44,6 +47,14 @@ type Invoice struct {
 	FinalizedAt   *time.Time     `json:"finalized_at,omitempty"`
 	PaidAt        *time.Time     `json:"paid_at,omitempty"`
 	LineItems     []LineItem     `json:"line_items"`
+}
+
+// Request payload for POST /api/v1/invoices
+type CreateDraftInput struct {
+	AccountID      int64      `json:"account_id"`
+	SubscriptionID int64      `json:"subscription_id,omitempty"`
+	Currency       string     `json:"currency"`
+	LineItems      []LineItem `json:"line_items"`
 }
 
 type CreatedPayload struct {

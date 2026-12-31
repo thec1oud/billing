@@ -1,6 +1,6 @@
 {
   "MachineType": "invoice_lifecycle",
-  "Version": 1,
+  "Version": 3,
   "InitialState": "DRAFT",
   "Activate": true,
   "States": [
@@ -15,7 +15,7 @@
       "FromState": "DRAFT",
       "EventName": "finalize",
       "ToState": "OPEN",
-      "EmitEventType": "invoice.finalized",
+      "EmitEventType": "billing.invoice.finalized",
       "Actions": [
         {
           "Seq": 1,
@@ -30,13 +30,24 @@
       "FromState": "OPEN",
       "EventName": "pay",
       "ToState": "PAID",
-      "EmitEventType": "invoice.paid",
+      "EmitEventType": "billing.invoice.paid",
       "Actions": [
         {
           "Seq": 1,
           "ActionName": "invoice.action.mark_paid",
           "ParamsKind": "STATIC",
           "Mode": "SYNC",
+          "OnError": "ABORT"
+        },
+        {
+          "Seq": 2,
+          "ActionName": "PublishWebhook",
+          "ParamsKind": "STATIC",
+          "Params": {
+            "routing_key": "invoice.paid",
+            "payload_from_context": true
+          },
+          "Mode": "ASYNC",
           "OnError": "ABORT"
         }
       ]
@@ -45,7 +56,7 @@
       "FromState": "OPEN",
       "EventName": "void",
       "ToState": "VOID",
-      "EmitEventType": "invoice.voided",
+      "EmitEventType": "billing.invoice.voided",
       "Actions": [
         {
           "Seq": 1,

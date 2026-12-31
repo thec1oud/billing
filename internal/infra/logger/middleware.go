@@ -4,6 +4,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 type responseWriterInterceptor struct {
@@ -16,12 +18,22 @@ func (w *responseWriterInterceptor) WriteHeader(statusCode int) {
 	w.ResponseWriter.WriteHeader(statusCode)
 }
 
+func (w *responseWriterInterceptor) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
 
 // RequestLogger is an HTTP middleware that comprehensively logs API requests and responses.
 func RequestLogger(next http.Handler) http.Handler {
 	log := ForComponent("http_api")
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestID := r.Header.Get("X-Request-ID")
+		if requestID == "" {
+			requestID = uuid.NewString()
+		}
+		w.Header().Set("X-Request-ID", requestID)
+		r = r.WithContext(WithRequestID(r.Context(), requestID))
+
 		start := time.Now()
 
 		// Prepare response interceptor to capture status code
@@ -36,7 +48,7 @@ func RequestLogger(next http.Handler) http.Handler {
 		duration := time.Since(start)
 
 		// Log request details (omitting bodies for security and performance)
-		log.Info("API Request Processed",
+		FromContext(r.Context(), log).Info("API Request Processed",
 			slog.String("method", r.Method),
 			slog.String("path", r.URL.Path),
 			slog.Int("status", interceptor.statusCode),
